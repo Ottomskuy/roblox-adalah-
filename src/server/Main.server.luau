@@ -1,0 +1,21 @@
+--!strict
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+
+local remotesFolder = ReplicatedStorage:FindFirstChild(Config.REMOTES_FOLDER) :: Folder?
+if not remotesFolder then
+	remotesFolder = Instance.new("Folder")
+	remotesFolder.Name = Config.REMOTES_FOLDER
+	remotesFolder.Parent = ReplicatedStorage
+end
+
+local GrassGridServer = require(script.Parent:WaitForChild("GrassGridServer"))
+local MowerServer = require(script.Parent:WaitForChild("MowerServer"))
+
+GrassGridServer.init(remotesFolder :: Folder)
+MowerServer.init(remotesFolder :: Folder)
+
+print("[One More Lawn] Server initialized (Sprint 1-1-1)")
