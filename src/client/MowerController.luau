@@ -197,13 +197,28 @@ local function updateDashboardRaycast()
 	end
 end
 
+local function getTargetFOV(): number
+	local v = player:GetAttribute("Setting_FOV")
+	local fov = if typeof(v) == "number" then v else Config.CAMERA_FOV_DEFAULT
+	return math.clamp(fov, Config.CAMERA_FOV_MIN, Config.CAMERA_FOV_MAX)
+end
+
+local function isScreenShakeEnabled(): boolean
+	return player:GetAttribute("Setting_ScreenShake") ~= false
+end
+
+local function isSettingsOpen(): boolean
+	return player:GetAttribute("SettingsOpen") == true
+end
+
 local function updateMowerCamera(dt: number)
 	if not isSeated or not isFirstPerson or not activeMower or not firstPersonCamRef or not driveSeat then
 		return
 	end
 
-	camera.FieldOfView = math.clamp(Config.CAMERA_FOV_DEFAULT, Config.CAMERA_FOV_MIN, Config.CAMERA_FOV_MAX)
-	if ReceiptUI.isOpen() then
+	camera.FieldOfView = getTargetFOV()
+	local menuOpen = ReceiptUI.isOpen() or isSettingsOpen()
+	if menuOpen then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 	else
@@ -224,9 +239,9 @@ local function updateMowerCamera(dt: number)
 	local smoothAlpha = 1 - math.exp(-Config.LOOK_TO_APEX_SMOOTH * dt)
 	apexYawDeg += (targetApex - apexYawDeg) * smoothAlpha
 
-	-- 3. Engine vibration
+	-- 3. Engine vibration (respects Config flag + player Setting_ScreenShake)
 	local vibOffset = Vector3.zero
-	if Config.ENABLE_ENGINE_VIBRATION then
+	if Config.ENABLE_ENGINE_VIBRATION and isScreenShakeEnabled() then
 		local isCutting = activeMower:GetAttribute("IsCutting") == true
 		local targetAmp = 0
 		if engineOn then
@@ -241,6 +256,8 @@ local function updateMowerCamera(dt: number)
 				0
 			)
 		end
+	else
+		vibAmpCurrent = 0
 	end
 
 	-- 4. Compose final POV CFrame
@@ -252,7 +269,11 @@ local function updateMowerCamera(dt: number)
 		* CFrame.new(vibOffset)
 
 	setCharacterHidden(true)
-	updateDashboardRaycast()
+	if menuOpen then
+		HUD.setInteractPrompt(nil)
+	else
+		updateDashboardRaycast()
+	end
 end
 
 local function unbindMowerCamera()
@@ -272,9 +293,14 @@ local function applyCameraState()
 		apexYawDeg = 0
 		vibAmpCurrent = 0
 		camera.CameraType = Enum.CameraType.Scriptable
-		camera.FieldOfView = math.clamp(Config.CAMERA_FOV_DEFAULT, Config.CAMERA_FOV_MIN, Config.CAMERA_FOV_MAX)
-		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		UserInputService.MouseIconEnabled = false
+		camera.FieldOfView = getTargetFOV()
+		if isSettingsOpen() or ReceiptUI.isOpen() then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+			UserInputService.MouseIconEnabled = true
+		else
+			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+			UserInputService.MouseIconEnabled = false
+		end
 		HUD.setCrosshairVisible(true)
 		setCharacterHidden(true)
 		if not cameraBound then
@@ -301,7 +327,7 @@ local function applyCameraState()
 		snapClassicZoom(THIRD_PERSON_ZOOM)
 	else
 		if isFirstPerson then
-			camera.FieldOfView = math.clamp(Config.CAMERA_FOV_DEFAULT, Config.CAMERA_FOV_MIN, Config.CAMERA_FOV_MAX)
+			camera.FieldOfView = getTargetFOV()
 			HUD.setCrosshairVisible(true)
 			snapClassicZoom(0.5)
 		else
@@ -463,9 +489,15 @@ function MowerController.init(remotesFolder: Folder)
 	end
 	player.CharacterAdded:Connect(bindCharacter)
 
-	-- Clamped mouse Free-Look while seated in First-Person
+	player:GetAttributeChangedSignal("Setting_FOV"):Connect(function()
+		if isFirstPerson then
+			camera.FieldOfView = getTargetFOV()
+		end
+	end)
+
+	-- Clamped mouse Free-Look while seated in First-Person (frozen while Settings/Receipt open)
 	UserInputService.InputChanged:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed or not isSeated or not isFirstPerson then
+		if gameProcessed or not isSeated or not isFirstPerson or isSettingsOpen() or ReceiptUI.isOpen() then
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseMovement then

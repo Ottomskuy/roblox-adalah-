@@ -29,9 +29,11 @@ local MowerController = require(script.Parent:WaitForChild("MowerController"))
 local ReceiptUI = require(script.Parent:WaitForChild("ReceiptUI"))
 local StrimmerController = require(script.Parent:WaitForChild("StrimmerController"))
 local FuelPromptController = require(script.Parent:WaitForChild("FuelPromptController"))
+local SettingsController = require(script.Parent:WaitForChild("SettingsController"))
 
 HUD.init()
 AudioController.init(remotesFolder)
+SettingsController.init()
 GrassGridRenderer.init(remotesFolder)
 ReceiptUI.init(
 	remotesFolder,

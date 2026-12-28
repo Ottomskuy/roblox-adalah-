@@ -43,6 +43,9 @@ local function setBuzzBound(bind: boolean)
 			if not isTriggerHeld or not activeTool or not camera or not Config.ENABLE_ENGINE_VIBRATION then
 				return
 			end
+			if player:GetAttribute("Setting_ScreenShake") == false then
+				return
+			end
 			buzzTime += dt
 			local amp = 0.012
 			camera.CFrame = camera.CFrame * CFrame.new(
@@ -140,7 +143,7 @@ function StrimmerController.init(remotesFolder: Folder)
 	player.CharacterAdded:Connect(bindCharacter)
 
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed or not activeTool then
+		if gameProcessed or not activeTool or player:GetAttribute("SettingsOpen") == true then
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
