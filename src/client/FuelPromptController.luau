@@ -53,7 +53,6 @@ local function updatePrompts()
 	local strimmerPrompt = findPrompt(strimmerPickup, "StrimmerPickupPrompt")
 
 	if isSeated then
-		-- Hide all world/fuel prompts locally while seated so cockpit is clean and [E] never collides
 		if pourPrompt then pourPrompt.Enabled = false end
 		if canPrompt then canPrompt.Enabled = false end
 		if refillPrompt then refillPrompt.Enabled = false end
@@ -61,12 +60,10 @@ local function updatePrompts()
 		return
 	end
 
-	-- On foot: restore pickup/station prompts
 	if canPrompt then canPrompt.Enabled = true end
 	if refillPrompt then refillPrompt.Enabled = true end
 	if strimmerPrompt then strimmerPrompt.Enabled = true end
 
-	-- Show FuelPourPrompt ONLY when walking, holding FuelCanTool with fuel > 0, and mower needs fuel
 	if pourPrompt then
 		local heldCan = if char then char:FindFirstChild(Config.FUEL_CAN_TOOL) else nil
 		local isHoldingCan = (heldCan ~= nil and heldCan:IsA("Tool"))
@@ -136,7 +133,6 @@ function FuelPromptController.init()
 
 	mower:GetAttributeChangedSignal("Fuel"):Connect(updatePrompts)
 
-	-- Re-evaluate if prompts replicate slightly after client init
 	if fuelCap then
 		fuelCap.ChildAdded:Connect(function(child: Instance)
 			if child:IsA("ProximityPrompt") then

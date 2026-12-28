@@ -225,6 +225,19 @@ local function buildVisuals(initialBuf: buffer)
 	end
 end
 
+function GrassGridRenderer.applyFullSnapshot(snapshot: any)
+	clearHighlights()
+	gridInfo = snapshot.info
+	clientBuf = snapshot.buffer :: buffer
+	for idx = 0, gridInfo.totalCells - 1 do
+		local state, stripe = GrassGridCodec.readCell(clientBuf, idx)
+		updateCellVisual(idx, state, stripe)
+	end
+	local denom = math.max(1, gridInfo.totalCuttableCells or gridInfo.totalCells)
+	local cov = math.clamp(snapshot.cutCount / denom, 0, 1)
+	HUD.setCoverage(cov, gridInfo.targetCoverage, snapshot.targetReached)
+end
+
 function GrassGridRenderer.init(remotesFolder: Folder)
 	local snapshotRemote = remotesFolder:WaitForChild(Config.REMOTE_GRASS_SNAPSHOT) :: RemoteFunction
 	local deltaRemote = remotesFolder:WaitForChild(Config.REMOTE_GRASS_DELTA) :: RemoteEvent

@@ -70,20 +70,65 @@ local Config = {
 	MAX_STEER_ANGLE = 30, -- degrees (matches Steer_FL/FR Limits -30..30)
 	MIN_CUT_SPEED = 0.35,
 
-	-- Fuel & Jeriken (Sprint 1-1-2: S112-1)
+	-- Remote names (created by Server in ReplicatedStorage.Remotes)
+	REMOTES_FOLDER = "Remotes",
+	REMOTE_GRASS_DELTA = "GrassDelta",
+	REMOTE_GRASS_SNAPSHOT = "GrassSnapshot",
+	REMOTE_MOWER_ACTION = "MowerAction",
+	REMOTE_MOWER_ALERT = "MowerAlert",
+	REMOTE_ROUND_STATE = "RoundState",
+	REMOTE_ROUND_ACTION = "RoundAction",
+
+	-- S112-3: GardenGnome damage detection & Sidewalk sparks
+	GNOME_NAME = "GardenGnome",
+	GNOME_TILT_THRESHOLD = 0.72,
+	GNOME_DISPLACE_THRESHOLD = 2.5,
+	GNOME_FINE_AMOUNT = 25,
+
+	-- S112-5: Receipt & Payout tuning (Prolog contract)
+	BASE_CONTRACT_PAY = 120,
+	NEATNESS_BONUS_THRESHOLD = 0.98,
+	NEATNESS_BONUS_PAY = 30,
+	SPEED_BONUS_SECONDS = 90,
+	SPEED_BONUS_PAY = 20,
+
+	-- S112-4: Verified Creator Store Audio IDs (Audio API)
+	AUDIO_IDS = {
+		ENGINE_LOOP = "rbxassetid://9112787518",
+		STARTER_CRANK = "rbxassetid://105441819832255",
+		SWITCH_CLICK = "rbxassetid://9120089728",
+		GRASS_CUT = "rbxassetid://9116143977",
+		SIDEWALK_SPARK = "rbxassetid://9116195080",
+		GNOME_BREAK = "rbxassetid://9114617899",
+		RECEIPT_PRINT = "rbxassetid://134810204798705",
+		FUEL_POUR = "rbxassetid://9114173363",
+		STRIMMER_BUZZ = "rbxassetid://9112787694",
+		RADIO_TRACKS = {
+			"rbxassetid://1838464182",
+			"rbxassetid://1845903507",
+		},
+	},
+	ENGINE_PITCH_IDLE = 0.78,
+	ENGINE_PITCH_MAX = 1.42,
+	RADIO_VOLUME = 0.45,
+	RADIO_EQ_LOW = -8,
+	RADIO_EQ_MID = 5,
+	RADIO_EQ_HIGH = -6,
+
+	-- S112-1: Fuel & Jeriken
 	FUEL_MAX = 100,
-	FUEL_DRAIN_IDLE = 0.6, -- per second
-	FUEL_DRAIN_MOVING = 1.6, -- per second
-	FUEL_DRAIN_BLADES_EXTRA = 0.8, -- per second
-	FUEL_POUR_RATE = 25, -- per second
+	FUEL_DRAIN_IDLE = 0.6,
+	FUEL_DRAIN_MOVING = 1.6,
+	FUEL_DRAIN_BLADES_EXTRA = 0.8,
+	FUEL_POUR_RATE = 25,
 	FUEL_LOW_THRESHOLD = 20,
 
-	-- Strimmer / Pemotong Jinjing (Sprint 1-1-2: S112-2)
-	STRIMMER_RADIUS = 2.6, -- studs
-	STRIMMER_RANGE = 9, -- studs
-	STRIMMER_CUT_INTERVAL = 0.12, -- seconds
+	-- S112-2: Strimmer / Pemotong Jinjing
+	STRIMMER_RADIUS = 2.6,
+	STRIMMER_RANGE = 9,
+	STRIMMER_CUT_INTERVAL = 0.12,
 
-	-- Studio Assets & Pickup names (matching SCENE_MANIFEST.md)
+	-- Studio Assets & Pickup names
 	STUDIO_ASSETS_FOLDER = "StudioAssets",
 	FUEL_CAN_MODEL = "FuelCan",
 	FUEL_REFILL_STATION = "FuelRefillStation",
@@ -91,12 +136,6 @@ local Config = {
 	STRIMMER_PICKUP_MODEL = "StrimmerPickup",
 	STRIMMER_TOOL = "StrimmerTool",
 
-	-- Remote names (created by Server in ReplicatedStorage.Remotes)
-	REMOTES_FOLDER = "Remotes",
-	REMOTE_GRASS_DELTA = "GrassDelta",
-	REMOTE_GRASS_SNAPSHOT = "GrassSnapshot",
-	REMOTE_MOWER_ACTION = "MowerAction",
-	REMOTE_MOWER_ALERT = "MowerAlert",
 	REMOTE_STRIMMER_CUT = "StrimmerCut",
 	REMOTE_FUEL_ACTION = "FuelAction",
 	REMOTES = {
@@ -104,6 +143,8 @@ local Config = {
 		GRASS_SNAPSHOT = "GrassSnapshot",
 		MOWER_ACTION = "MowerAction",
 		MOWER_ALERT = "MowerAlert",
+		ROUND_STATE = "RoundState",
+		ROUND_ACTION = "RoundAction",
 		STRIMMER_CUT = "StrimmerCut",
 		FUEL_ACTION = "FuelAction",
 	},

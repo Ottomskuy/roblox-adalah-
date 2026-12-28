@@ -7,7 +7,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local AudioController = require(script.Parent:WaitForChild("AudioController"))
 local HUD = require(script.Parent:WaitForChild("HUD"))
+local ReceiptUI = require(script.Parent:WaitForChild("ReceiptUI"))
 
 local MowerController = {}
 
@@ -41,6 +43,7 @@ local holdingStart = false
 local holdElapsed = 0
 local holdTriggered = false
 local currentAngularVel = 0
+local ftueCompleted = false
 
 -- POV camera state
 local lookYawDeg = 0
@@ -76,6 +79,25 @@ local function updateHUDStatus()
 	local engineOn = mower:GetAttribute("EngineOn") == true
 	local bladesOn = mower:GetAttribute("BladeEngaged") == true
 	HUD.setMowerStatus(engineOn, bladesOn)
+end
+
+local function updateFtueHint()
+	if ftueCompleted then
+		HUD.setFtueHint(nil)
+		return
+	end
+	local engineOn = mower:GetAttribute("EngineOn") == true
+	local bladesOn = mower:GetAttribute("BladeEngaged") == true
+	if engineOn and bladesOn then
+		ftueCompleted = true
+		HUD.setFtueHint(nil)
+	elseif not isSeated then
+		HUD.setFtueHint("Langkah 1: Dekati Mower dan duduk di kursi pengemudi")
+	elseif not engineOn then
+		HUD.setFtueHint("Langkah 2: Tahan [E] selama 1.5 detik untuk menyalakan mesin")
+	else
+		HUD.setFtueHint("Langkah 3: Tekan [F] untuk menyalakan pisau dan mulai memotong!")
+	end
 end
 
 -- Hide 100% of character (including MeshParts, UpperTorso, Accessories, Layered Clothing, Decals/Textures)
@@ -129,7 +151,7 @@ local function updateDashboardRaycast()
 	elseif bladeLever and (hit == bladeLever or hit:IsDescendantOf(bladeLever)) then
 		HUD.setInteractPrompt("[F] Pisau ON/OFF")
 	elseif radioBox and (hit == radioBox or hit:IsDescendantOf(radioBox)) then
-		HUD.setInteractPrompt("[R] Radio (Placeholder)")
+		HUD.setInteractPrompt("[R] Radio ON/OFF")
 	elseif fuelCap and (hit == fuelCap or hit:IsDescendantOf(fuelCap)) then
 		HUD.setInteractPrompt("[FuelCap] Tangki Bensin")
 	else
@@ -143,8 +165,13 @@ local function updateMowerCamera(dt: number)
 	end
 
 	camera.FieldOfView = math.clamp(Config.CAMERA_FOV_DEFAULT, Config.CAMERA_FOV_MIN, Config.CAMERA_FOV_MAX)
-	UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-	UserInputService.MouseIconEnabled = false
+	if ReceiptUI.isOpen() then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		UserInputService.MouseIconEnabled = true
+	else
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		UserInputService.MouseIconEnabled = false
+	end
 
 	-- 1. Horizon Lock (~80%): keep full yaw of FirstPersonCamRef, attenuate chassis pitch & roll to 20%
 	local refCF = firstPersonCamRef.CFrame
@@ -273,6 +300,7 @@ local function onSeatedChanged()
 			resetDriveConstraints()
 		end
 		applyCameraState()
+		updateFtueHint()
 	end
 end
 
@@ -304,8 +332,14 @@ function MowerController.init(remotesFolder: Folder)
 	actionRemote = remotesFolder:WaitForChild(Config.REMOTE_MOWER_ACTION) :: RemoteEvent
 	alertRemote = remotesFolder:WaitForChild(Config.REMOTE_MOWER_ALERT) :: RemoteEvent
 
-	mower:GetAttributeChangedSignal("EngineOn"):Connect(updateHUDStatus)
-	mower:GetAttributeChangedSignal("BladeEngaged"):Connect(updateHUDStatus)
+	mower:GetAttributeChangedSignal("EngineOn"):Connect(function()
+		updateHUDStatus()
+		updateFtueHint()
+	end)
+	mower:GetAttributeChangedSignal("BladeEngaged"):Connect(function()
+		updateHUDStatus()
+		updateFtueHint()
+	end)
 	driveSeat:GetPropertyChangedSignal("Occupant"):Connect(onSeatedChanged)
 
 	alertRemote.OnClientEvent:Connect(function(msg: string)
@@ -351,10 +385,11 @@ function MowerController.init(remotesFolder: Folder)
 			holdingStart = true
 			holdElapsed = 0
 			holdTriggered = false
+			AudioController.playStarterCrank()
 		elseif input.KeyCode == Config.KEY_TOGGLE_BLADES then
 			actionRemote:FireServer("ToggleBlades")
 		elseif input.KeyCode == Config.KEY_RADIO then
-			HUD.showAlert("Radio: Placeholder (Musik retro segera hadir!)", 2.0)
+			actionRemote:FireServer("ToggleRadio")
 		end
 	end)
 
@@ -364,6 +399,7 @@ function MowerController.init(remotesFolder: Folder)
 			holdElapsed = 0
 			holdTriggered = false
 			HUD.setStartProgress(nil)
+			AudioController.stopStarterCrank()
 		end
 	end)
 
@@ -419,6 +455,7 @@ function MowerController.init(remotesFolder: Folder)
 	applyCameraState()
 	updateHUDStatus()
 	onSeatedChanged()
+	updateFtueHint()
 end
 
 return MowerController

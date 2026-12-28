@@ -16,6 +16,7 @@ local coverageLabel: TextLabel
 local fuelLabel: TextLabel
 local alertLabel: TextLabel
 local targetBanner: TextLabel
+local ftueLabel: TextLabel
 local promptLabel: TextLabel
 local startBarBg: Frame
 local startBarFill: Frame
@@ -144,7 +145,7 @@ function HUD.init()
 	hintLabel.TextSize = 12
 	hintLabel.TextXAlignment = Enum.TextXAlignment.Left
 	hintLabel.TextColor3 = Color3.fromRGB(190, 198, 182)
-	hintLabel.Text = "Hold [E] Start | [F] Blades | [V] Camera | [H] Cek Sisa Rumput"
+	hintLabel.Text = "Hold [E] Start | [F] Blades | [R] Radio | [V] Cam | [H] Scan"
 	hintLabel.Parent = panel
 
 	-- Hold-to-start progress bar (bottom-center, hidden when idle)
@@ -210,7 +211,30 @@ function HUD.init()
 	bannerCorner.CornerRadius = UDim.new(0, 6)
 	bannerCorner.Parent = targetBanner
 
-	-- Subtle red pulse on fuelLabel when low (<= FUEL_LOW_THRESHOLD)
+	-- FTUE 30s onboarding hint banner (top-center, auto-dismisses once player begins cutting)
+	ftueLabel = Instance.new("TextLabel")
+	ftueLabel.Name = "FtueHint"
+	ftueLabel.Size = UDim2.fromOffset(520, 34)
+	ftueLabel.Position = UDim2.new(0.5, -260, 0, 22)
+	ftueLabel.BackgroundColor3 = Color3.fromRGB(22, 26, 20)
+	ftueLabel.BackgroundTransparency = 0.15
+	ftueLabel.BorderSizePixel = 0
+	ftueLabel.Font = Enum.Font.RobotoMono
+	ftueLabel.TextSize = 14
+	ftueLabel.TextColor3 = Color3.fromRGB(255, 228, 128)
+	ftueLabel.Text = ""
+	ftueLabel.Visible = false
+	ftueLabel.Parent = screenGui
+
+	local ftueCorner = Instance.new("UICorner")
+	ftueCorner.CornerRadius = UDim.new(0, 6)
+	ftueCorner.Parent = ftueLabel
+
+	local ftueStroke = Instance.new("UIStroke")
+	ftueStroke.Color = Color3.fromRGB(190, 165, 78)
+	ftueStroke.Thickness = 1.2
+	ftueStroke.Parent = ftueLabel
+
 	RunService.RenderStepped:Connect(function()
 		if not fuelLabel then
 			return
@@ -290,6 +314,18 @@ function HUD.setInteractPrompt(text: string?)
 		promptLabel.Visible = true
 	else
 		promptLabel.Visible = false
+	end
+end
+
+function HUD.setFtueHint(text: string?)
+	if not ftueLabel then
+		return
+	end
+	if text and text ~= "" then
+		ftueLabel.Text = text
+		ftueLabel.Visible = true
+	else
+		ftueLabel.Visible = false
 	end
 end
 

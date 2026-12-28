@@ -31,6 +31,12 @@ local alertRemote: RemoteEvent
 local fuelCanCarried = false
 local pouringPlayers: { [Player]: boolean } = {}
 
+local function syncPouringAttribute()
+	if mower then
+		mower:SetAttribute("IsPouringFuel", next(pouringPlayers) ~= nil)
+	end
+end
+
 local function getGaugeColor(ratio: number): Color3
 	local r = math.clamp(ratio, 0, 1)
 	if r >= 0.5 then
@@ -126,7 +132,6 @@ local function setupFuelCanPrompt()
 
 		local existing = findOwnedTool(player, Config.FUEL_CAN_TOOL)
 		if existing then
-			-- Put the FuelCan back on the porch
 			local canFuel = (existing:GetAttribute("CurrentFuel") :: number?) or Config.FUEL_MAX
 			fuelCanModel:SetAttribute("CurrentFuel", canFuel)
 			existing:Destroy()
@@ -211,12 +216,12 @@ local function setupFuelCapPrompt()
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "FuelPourPrompt"
+	prompt.Enabled = true
 	prompt.ActionText = "Tahan untuk Tuang Bensin"
 	prompt.ObjectText = "Tangki Mower"
 	prompt.HoldDuration = 4.5
 	prompt.MaxActivationDistance = 8
 	prompt.RequiresLineOfSight = false
-	prompt.Enabled = true
 	prompt.Parent = fuelCap
 
 	prompt.PromptButtonHoldBegan:Connect(function(player: Player)
@@ -243,13 +248,11 @@ local function setupFuelCapPrompt()
 		end
 
 		pouringPlayers[player] = true
+		syncPouringAttribute()
 		task.spawn(function()
 			while pouringPlayers[player] do
 				task.wait(POUR_STEP)
-				if not pouringPlayers[player] then
-					break
-				end
-				if not isPlayerWalking(player) then
+				if not pouringPlayers[player] or not isPlayerWalking(player) then
 					break
 				end
 
@@ -278,12 +281,39 @@ local function setupFuelCapPrompt()
 				mower:SetAttribute("Fuel", math.min(Config.FUEL_MAX, curMower + delta))
 			end
 			pouringPlayers[player] = nil
+			syncPouringAttribute()
 		end)
 	end)
 
 	prompt.PromptButtonHoldEnded:Connect(function(player: Player)
 		pouringPlayers[player] = nil
+		syncPouringAttribute()
 	end)
+end
+
+function FuelServer.reset()
+	table.clear(pouringPlayers)
+	syncPouringAttribute()
+	for _, player in ipairs(Players:GetPlayers()) do
+		local owned = findOwnedTool(player, Config.FUEL_CAN_TOOL)
+		if owned then
+			owned:Destroy()
+		end
+	end
+	fuelCanCarried = false
+	if fuelCanModel then
+		fuelCanModel:SetAttribute("CurrentFuel", Config.FUEL_MAX)
+		setModelVisible(fuelCanModel, true)
+		local anchor = fuelCanModel.PrimaryPart or fuelCanModel:FindFirstChild("Handle")
+		local prompt = if anchor then anchor:FindFirstChild("FuelCanPrompt") else nil
+		if prompt and prompt:IsA("ProximityPrompt") then
+			prompt.ActionText = "Ambil Jeriken"
+		end
+	end
+	if mower then
+		mower:SetAttribute("Fuel", Config.FUEL_MAX)
+	end
+	updateDiegeticGauge()
 end
 
 function FuelServer.init(remotesFolder: Folder)
@@ -312,7 +342,6 @@ function FuelServer.init(remotesFolder: Folder)
 
 	alertRemote = remotesFolder:WaitForChild(Config.REMOTE_MOWER_ALERT) :: RemoteEvent
 
-	-- Ensure FuelAction remote exists if needed by future extensions
 	if not remotesFolder:FindFirstChild(Config.REMOTE_FUEL_ACTION) then
 		local ev = Instance.new("RemoteEvent")
 		ev.Name = Config.REMOTE_FUEL_ACTION
@@ -322,6 +351,9 @@ function FuelServer.init(remotesFolder: Folder)
 	if mower:GetAttribute("Fuel") == nil then
 		mower:SetAttribute("Fuel", Config.FUEL_MAX)
 	end
+	if mower:GetAttribute("IsPouringFuel") == nil then
+		mower:SetAttribute("IsPouringFuel", false)
+	end
 
 	mower:GetAttributeChangedSignal("Fuel"):Connect(updateDiegeticGauge)
 	updateDiegeticGauge()
@@ -330,9 +362,9 @@ function FuelServer.init(remotesFolder: Folder)
 	setupRefillStationPrompt()
 	setupFuelCapPrompt()
 
-	-- Restore FuelCan if carrying player leaves
 	Players.PlayerRemoving:Connect(function(player: Player)
 		pouringPlayers[player] = nil
+		syncPouringAttribute()
 		local owned = findOwnedTool(player, Config.FUEL_CAN_TOOL)
 		if owned and fuelCanModel then
 			local curFuel = (owned:GetAttribute("CurrentFuel") :: number?) or Config.FUEL_MAX
@@ -347,7 +379,6 @@ function FuelServer.init(remotesFolder: Folder)
 		end
 	end)
 
-	-- Periodic fuel consumption loop
 	task.spawn(function()
 		while true do
 			task.wait(DRAIN_STEP)

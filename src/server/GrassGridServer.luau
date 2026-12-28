@@ -27,6 +27,7 @@ local deltaRemote: RemoteEvent
 local snapshotRemote: RemoteFunction
 local lawnPart: BasePart
 local targetReached = false
+local targetReachedCallbacks: { () -> () } = {}
 
 local function cellIndex(col: number, row: number): number
 	return row * gridInfo.cols + col
@@ -56,6 +57,33 @@ end
 
 function GrassGridServer.getTargetCoverage(): number
 	return gridInfo.targetCoverage
+end
+
+function GrassGridServer.onTargetReached(cb: () -> ())
+	table.insert(targetReachedCallbacks, cb)
+end
+
+function GrassGridServer.getSnapshot()
+	return {
+		info = gridInfo,
+		buffer = gridBuf,
+		cutCount = cutCount,
+		targetReached = targetReached,
+	}
+end
+
+function GrassGridServer.resetGrid()
+	for idx = 0, gridInfo.totalCells - 1 do
+		local curState, _ = GrassGridCodec.readCell(gridBuf, idx)
+		if curState ~= Config.STATE_BLOCKED then
+			GrassGridCodec.writeCell(gridBuf, idx, Config.STATE_TALL, Config.STRIPE_NONE)
+		end
+	end
+	cutCount = 0
+	targetReached = false
+	table.clear(pendingDeltas)
+	lawnPart:SetAttribute("TargetReached", false)
+	lawnPart:SetAttribute("Coverage", 0)
 end
 
 function GrassGridServer.isDeckOverLawn(deckCFrame: CFrame, cutWidth: number, cutLength: number): boolean
@@ -148,9 +176,19 @@ function GrassGridServer.cutArea(deckCFrame: CFrame, cutWidth: number, cutLength
 	if not targetReached and GrassGridServer.getCoverage() >= gridInfo.targetCoverage then
 		targetReached = true
 		lawnPart:SetAttribute("TargetReached", true)
+		for i = 1, #targetReachedCallbacks do
+			task.spawn(targetReachedCallbacks[i])
+		end
 	end
 
 	return newlyCut
+end
+
+function GrassGridServer.getStripeForDirection(worldDir: Vector3): number
+	local localDir = gridInfo.origin:VectorToObjectSpace(worldDir)
+	return if math.abs(localDir.Z) >= math.abs(localDir.X)
+		then Config.STRIPE_A
+		else Config.STRIPE_B
 end
 
 function GrassGridServer.cutCircle(worldPos: Vector3, radius: number, stripeDir: number): number
@@ -201,16 +239,12 @@ function GrassGridServer.cutCircle(worldPos: Vector3, radius: number, stripeDir:
 	if not targetReached and GrassGridServer.getCoverage() >= gridInfo.targetCoverage then
 		targetReached = true
 		lawnPart:SetAttribute("TargetReached", true)
+		for i = 1, #targetReachedCallbacks do
+			task.spawn(targetReachedCallbacks[i])
+		end
 	end
 
 	return newlyCut
-end
-
-function GrassGridServer.getStripeForDirection(worldDir: Vector3): number
-	local localDir = gridInfo.origin:VectorToObjectSpace(worldDir)
-	return if math.abs(localDir.Z) >= math.abs(localDir.X)
-		then Config.STRIPE_A
-		else Config.STRIPE_B
 end
 
 local function filterNonCuttableCells(): number
@@ -302,12 +336,7 @@ function GrassGridServer.init(remotesFolder: Folder)
 	end
 
 	snapshotRemote.OnServerInvoke = function(_player: Player)
-		return {
-			info = gridInfo,
-			buffer = gridBuf,
-			cutCount = cutCount,
-			targetReached = targetReached,
-		}
+		return GrassGridServer.getSnapshot()
 	end
 
 	-- Batched delta broadcast loop

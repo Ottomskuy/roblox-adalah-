@@ -146,6 +146,25 @@ local function setupPickupPrompt()
 	end)
 end
 
+function StrimmerServer.reset()
+	table.clear(lastCutTime)
+	for _, player in ipairs(Players:GetPlayers()) do
+		local owned = findOwnedStrimmer(player)
+		if owned then
+			owned:Destroy()
+		end
+	end
+	strimmerCarried = false
+	if strimmerPickup then
+		setModelVisible(strimmerPickup, true)
+		local anchor = strimmerPickup.PrimaryPart or strimmerPickup:FindFirstChild("Shaft")
+		local prompt = if anchor then anchor:FindFirstChild("StrimmerPickupPrompt") else nil
+		if prompt and prompt:IsA("ProximityPrompt") then
+			prompt.ActionText = "Ambil Strimmer"
+		end
+	end
+end
+
 function StrimmerServer.init(remotesFolder: Folder)
 	local mapFolder = workspace:WaitForChild(Config.MAP_NAME)
 	strimmerPickup = mapFolder:FindFirstChild(Config.STRIMMER_PICKUP_MODEL) :: Model?
@@ -194,7 +213,6 @@ function StrimmerServer.init(remotesFolder: Folder)
 			return
 		end
 
-		-- Server-authoritative range check (anti-exploit)
 		if (root.Position - targetPos).Magnitude > (Config.STRIMMER_RANGE + 3.5) then
 			if emitter then
 				emitter.Enabled = false
@@ -202,7 +220,6 @@ function StrimmerServer.init(remotesFolder: Folder)
 			return
 		end
 
-		-- Rate limit
 		local now = os.clock()
 		local prev = lastCutTime[player] or 0
 		if (now - prev) < (Config.STRIMMER_CUT_INTERVAL * 0.75) then

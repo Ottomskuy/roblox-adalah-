@@ -22,19 +22,33 @@ if camera then
 	camera.FieldOfView = math.clamp(Config.CAMERA_FOV_DEFAULT, Config.CAMERA_FOV_MIN, Config.CAMERA_FOV_MAX)
 end
 
+local AudioController = require(script.Parent:WaitForChild("AudioController"))
 local HUD = require(script.Parent:WaitForChild("HUD"))
 local GrassGridRenderer = require(script.Parent:WaitForChild("GrassGridRenderer"))
 local MowerController = require(script.Parent:WaitForChild("MowerController"))
+local ReceiptUI = require(script.Parent:WaitForChild("ReceiptUI"))
 local StrimmerController = require(script.Parent:WaitForChild("StrimmerController"))
 local FuelPromptController = require(script.Parent:WaitForChild("FuelPromptController"))
 
 HUD.init()
+AudioController.init(remotesFolder)
 GrassGridRenderer.init(remotesFolder)
+ReceiptUI.init(
+	remotesFolder,
+	function(snapshot)
+		GrassGridRenderer.applyFullSnapshot(snapshot)
+	end,
+	function()
+		AudioController.playGnomeBreak()
+	end,
+	function()
+		AudioController.playReceiptPrint()
+	end
+)
 MowerController.init(remotesFolder)
 StrimmerController.init(remotesFolder)
 FuelPromptController.init()
 
--- Bind Mower.Fuel attribute to minimalist HUD readout (keeps MowerController untouched for Git anti-conflict)
 local mower = workspace:WaitForChild(Config.MOWER_NAME) :: Model
 local function syncFuelHUD()
 	local fuel = (mower:GetAttribute("Fuel") :: number?) or Config.FUEL_MAX
@@ -43,4 +57,4 @@ end
 mower:GetAttributeChangedSignal("Fuel"):Connect(syncFuelHUD)
 syncFuelHUD()
 
-print("[One More Lawn] Client initialized (Sprint 1-1-2: Fuel & Strimmer)")
+print("[One More Lawn] Client initialized (Sprint 1-1-2)")

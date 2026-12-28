@@ -7,8 +7,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local AudioController = require(script.Parent:WaitForChild("AudioController"))
 
 local StrimmerController = {}
+
+local BUZZ_BIND_NAME = "StrimmerBuzz"
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
@@ -20,6 +23,7 @@ local activeTool: Tool? = nil
 local isTriggerHeld = false
 local lastSendTime = 0
 local buzzTime = 0
+local buzzBound = false
 local charConnections: { RBXScriptConnection } = {}
 
 local function clearCharConnections()
@@ -29,15 +33,39 @@ local function clearCharConnections()
 	table.clear(charConnections)
 end
 
+local function setBuzzBound(bind: boolean)
+	if bind == buzzBound then
+		return
+	end
+	buzzBound = bind
+	if bind then
+		RunService:BindToRenderStep(BUZZ_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt: number)
+			if not isTriggerHeld or not activeTool or not camera or not Config.ENABLE_ENGINE_VIBRATION then
+				return
+			end
+			buzzTime += dt
+			local amp = 0.012
+			camera.CFrame = camera.CFrame * CFrame.new(
+				math.sin(buzzTime * 78.0) * amp,
+				math.cos(buzzTime * 93.0) * amp,
+				0
+			)
+		end)
+	else
+		RunService:UnbindFromRenderStep(BUZZ_BIND_NAME)
+	end
+end
+
 local function stopTrimming()
 	if isTriggerHeld then
 		isTriggerHeld = false
+		setBuzzBound(false)
+		AudioController.setStrimmerActive(false)
 		strimmerCutRemote:FireServer(Vector3.zero, false)
 	end
 end
 
 local function getStrimmerCutPosition(tool: Tool): Vector3?
-	-- Prefer crosshair raycast onto LawnSurface within STRIMMER_RANGE
 	if camera and lawnPart then
 		local origin = camera.CFrame.Position
 		local dir = camera.CFrame.LookVector * Config.STRIMMER_RANGE
@@ -47,7 +75,6 @@ local function getStrimmerCutPosition(tool: Tool): Vector3?
 		end
 	end
 
-	-- Fallback to CutterHead world position if close enough
 	local cutterHead = tool:FindFirstChild("CutterHead")
 	if cutterHead and cutterHead:IsA("BasePart") then
 		local char = player.Character
@@ -67,7 +94,6 @@ local function bindCharacter(char: Model)
 
 	local humanoid = char:WaitForChild("Humanoid") :: Humanoid
 
-	-- Auto-unequip StrimmerTool or FuelCanTool when sitting in DriveSeat
 	table.insert(charConnections, humanoid:GetPropertyChangedSignal("SeatPart"):Connect(function()
 		if humanoid.SeatPart ~= nil then
 			local heldStrimmer = char:FindFirstChild(Config.STRIMMER_TOOL)
@@ -120,6 +146,8 @@ function StrimmerController.init(remotesFolder: Folder)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			isTriggerHeld = true
 			lastSendTime = 0
+			setBuzzBound(true)
+			AudioController.setStrimmerActive(true)
 		end
 	end)
 
@@ -129,7 +157,6 @@ function StrimmerController.init(remotesFolder: Folder)
 		end
 	end)
 
-	-- Throttled cut dispatch to server
 	RunService.Heartbeat:Connect(function()
 		if not isTriggerHeld or not activeTool then
 			return
@@ -146,24 +173,6 @@ function StrimmerController.init(remotesFolder: Folder)
 		else
 			strimmerCutRemote:FireServer(Vector3.zero, false)
 		end
-	end)
-
-	-- Subtle tactile buzz vibration on camera while strimmer trigger is held
-	RunService.RenderStepped:Connect(function(dt: number)
-		if not isTriggerHeld or not activeTool or not camera then
-			return
-		end
-		if not Config.ENABLE_ENGINE_VIBRATION then
-			return
-		end
-		buzzTime += dt
-		local amp = 0.012
-		local offset = CFrame.new(
-			math.sin(buzzTime * 78.0) * amp,
-			math.cos(buzzTime * 93.0) * amp,
-			0
-		)
-		camera.CFrame = camera.CFrame * offset
 	end)
 
 	print("[StrimmerController] Initialized (S112-2)")
