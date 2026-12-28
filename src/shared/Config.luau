@@ -6,6 +6,7 @@ local Config = {
 	LAWN_NAME = "LawnSurface",
 	SIDEWALK_NAME = "Sidewalk",
 	MOWER_NAME = "Mower",
+	MOWER_TAG = "Mower",
 
 	-- Grid defaults (overridden by LawnSurface attributes if present)
 	DEFAULT_CELL_SIZE = 2,

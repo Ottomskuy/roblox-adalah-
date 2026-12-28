@@ -1,5 +1,6 @@
 --!strict
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -15,26 +16,29 @@ local COLOR_FULL = Color3.fromRGB(70, 215, 85)
 local COLOR_MID = Color3.fromRGB(245, 205, 50)
 local COLOR_EMPTY = Color3.fromRGB(230, 55, 45)
 
-local mower: Model
-local chassis: BasePart
-local driveSeat: VehicleSeat
-local fuelCap: BasePart?
-local fuelGaugeFill: BasePart?
-local gaugeFullSizeX = 0.62
-local gaugeOrigSize = Vector3.new(0.62, 0.22, 0.04)
+type FuelMowerState = {
+	model: Model,
+	chassis: BasePart,
+	driveSeat: VehicleSeat,
+	fuelCap: BasePart?,
+	fuelGaugeFill: BasePart?,
+	gaugeFullSizeX: number,
+	gaugeOrigSize: Vector3,
+	pouringPlayers: { [Player]: boolean },
+	connections: { RBXScriptConnection },
+	pourPrompt: ProximityPrompt?,
+}
 
+local mowerStates: { [Model]: FuelMowerState } = {}
+local ancestryConns: { [Instance]: RBXScriptConnection } = {}
 local fuelCanModel: Model?
 local refillStation: BasePart?
 local fuelCanTemplate: Tool?
 local alertRemote: RemoteEvent
-
 local fuelCanCarried = false
-local pouringPlayers: { [Player]: boolean } = {}
 
-local function syncPouringAttribute()
-	if mower then
-		mower:SetAttribute("IsPouringFuel", next(pouringPlayers) ~= nil)
-	end
+local function syncPouringAttribute(state: FuelMowerState)
+	state.model:SetAttribute("IsPouringFuel", next(state.pouringPlayers) ~= nil)
 end
 
 local function getGaugeColor(ratio: number): Color3
@@ -45,19 +49,20 @@ local function getGaugeColor(ratio: number): Color3
 	return COLOR_EMPTY:Lerp(COLOR_MID, r * 2)
 end
 
-local function updateDiegeticGauge()
-	if not fuelGaugeFill then
+local function updateDiegeticGauge(state: FuelMowerState)
+	local fill = state.fuelGaugeFill
+	if not fill then
 		return
 	end
-	local fuel = (mower:GetAttribute("Fuel") :: number?) or 0
+	local fuel = (state.model:GetAttribute("Fuel") :: number?) or 0
 	local ratio = math.clamp(fuel / Config.FUEL_MAX, 0, 1)
 
 	if ratio <= 0.005 then
-		fuelGaugeFill.Transparency = 1
+		fill.Transparency = 1
 	else
-		fuelGaugeFill.Transparency = 0
-		fuelGaugeFill.Size = Vector3.new(math.max(0.02, gaugeFullSizeX * ratio), gaugeOrigSize.Y, gaugeOrigSize.Z)
-		fuelGaugeFill.Color = getGaugeColor(ratio)
+		fill.Transparency = 0
+		fill.Size = Vector3.new(math.max(0.02, state.gaugeFullSizeX * ratio), state.gaugeOrigSize.Y, state.gaugeOrigSize.Z)
+		fill.Color = getGaugeColor(ratio)
 	end
 end
 
@@ -209,22 +214,29 @@ local function setupRefillStationPrompt()
 	end)
 end
 
-local function setupFuelCapPrompt()
-	if not fuelCap then
+local function setupFuelCapPrompt(state: FuelMowerState)
+	local cap = state.fuelCap
+	if not cap then
 		return
+	end
+
+	local existing = cap:FindFirstChild("FuelPourPrompt")
+	if existing and existing:IsA("ProximityPrompt") then
+		existing:Destroy()
 	end
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "FuelPourPrompt"
 	prompt.Enabled = true
 	prompt.ActionText = "Tahan untuk Tuang Bensin"
-	prompt.ObjectText = "Tangki Mower"
+	prompt.ObjectText = "Tangki " .. state.model.Name
 	prompt.HoldDuration = 4.5
 	prompt.MaxActivationDistance = 8
 	prompt.RequiresLineOfSight = false
-	prompt.Parent = fuelCap
+	prompt.Parent = cap
+	state.pourPrompt = prompt
 
-	prompt.PromptButtonHoldBegan:Connect(function(player: Player)
+	table.insert(state.connections, prompt.PromptButtonHoldBegan:Connect(function(player: Player)
 		if not isPlayerWalking(player) then
 			return
 		end
@@ -241,18 +253,18 @@ local function setupFuelCapPrompt()
 			return
 		end
 
-		local mowerFuel = (mower:GetAttribute("Fuel") :: number?) or 0
+		local mowerFuel = (state.model:GetAttribute("Fuel") :: number?) or 0
 		if mowerFuel >= Config.FUEL_MAX then
 			alertRemote:FireClient(player, "Tangki mower sudah penuh!")
 			return
 		end
 
-		pouringPlayers[player] = true
-		syncPouringAttribute()
+		state.pouringPlayers[player] = true
+		syncPouringAttribute(state)
 		task.spawn(function()
-			while pouringPlayers[player] do
+			while state.pouringPlayers[player] do
 				task.wait(POUR_STEP)
-				if not pouringPlayers[player] or not isPlayerWalking(player) then
+				if not state.pouringPlayers[player] or not isPlayerWalking(player) then
 					break
 				end
 
@@ -262,11 +274,11 @@ local function setupFuelCapPrompt()
 				end
 
 				local curCan = (heldTool:GetAttribute("CurrentFuel") :: number?) or 0
-				local curMower = (mower:GetAttribute("Fuel") :: number?) or 0
+				local curMower = (state.model:GetAttribute("Fuel") :: number?) or 0
 				local needed = Config.FUEL_MAX - curMower
 
 				if needed <= 0.01 then
-					mower:SetAttribute("Fuel", Config.FUEL_MAX)
+					state.model:SetAttribute("Fuel", Config.FUEL_MAX)
 					alertRemote:FireClient(player, "Tangki mower penuh (100%)!")
 					break
 				end
@@ -278,22 +290,96 @@ local function setupFuelCapPrompt()
 
 				local delta = math.min(Config.FUEL_POUR_RATE * POUR_STEP, curCan, needed)
 				heldTool:SetAttribute("CurrentFuel", math.max(0, curCan - delta))
-				mower:SetAttribute("Fuel", math.min(Config.FUEL_MAX, curMower + delta))
+				state.model:SetAttribute("Fuel", math.min(Config.FUEL_MAX, curMower + delta))
 			end
-			pouringPlayers[player] = nil
-			syncPouringAttribute()
+			state.pouringPlayers[player] = nil
+			syncPouringAttribute(state)
 		end)
-	end)
+	end))
 
-	prompt.PromptButtonHoldEnded:Connect(function(player: Player)
-		pouringPlayers[player] = nil
-		syncPouringAttribute()
-	end)
+	table.insert(state.connections, prompt.PromptButtonHoldEnded:Connect(function(player: Player)
+		state.pouringPlayers[player] = nil
+		syncPouringAttribute(state)
+	end))
+end
+
+local function unregisterMower(inst: Instance)
+	if not inst:IsA("Model") then
+		return
+	end
+	local state = mowerStates[inst]
+	if not state then
+		return
+	end
+	table.clear(state.pouringPlayers)
+	for i = 1, #state.connections do
+		state.connections[i]:Disconnect()
+	end
+	table.clear(state.connections)
+	if state.pourPrompt then
+		state.pourPrompt:Destroy()
+		state.pourPrompt = nil
+	end
+	mowerStates[inst] = nil
+end
+
+local function registerMower(inst: Instance)
+	if not inst:IsA("Model") or mowerStates[inst] then
+		return
+	end
+	if not inst:IsDescendantOf(workspace) then
+		return
+	end
+
+	local chassis = inst:FindFirstChild("Chassis") :: BasePart?
+	local driveSeat = inst:FindFirstChild("DriveSeat") :: VehicleSeat?
+	if not chassis or not driveSeat then
+		return
+	end
+
+	local fuelCap = inst:FindFirstChild("FuelCap") :: BasePart?
+	local fuelGaugeFill = inst:FindFirstChild("FuelGaugeFill") :: BasePart?
+	local gaugeOrigSize = Vector3.new(0.62, 0.22, 0.04)
+	local gaugeFullSizeX = 0.62
+	if fuelGaugeFill then
+		gaugeOrigSize = fuelGaugeFill.Size
+		gaugeFullSizeX = (fuelGaugeFill:GetAttribute("FullSizeX") :: number?) or gaugeOrigSize.X
+	end
+
+	local state: FuelMowerState = {
+		model = inst,
+		chassis = chassis,
+		driveSeat = driveSeat,
+		fuelCap = fuelCap,
+		fuelGaugeFill = fuelGaugeFill,
+		gaugeFullSizeX = gaugeFullSizeX,
+		gaugeOrigSize = gaugeOrigSize,
+		pouringPlayers = {},
+		connections = {},
+		pourPrompt = nil,
+	}
+
+	mowerStates[inst] = state
+
+	if inst:GetAttribute("Fuel") == nil then
+		inst:SetAttribute("Fuel", Config.FUEL_MAX)
+	end
+	if inst:GetAttribute("IsPouringFuel") == nil then
+		inst:SetAttribute("IsPouringFuel", false)
+	end
+
+	table.insert(state.connections, inst:GetAttributeChangedSignal("Fuel"):Connect(function()
+		updateDiegeticGauge(state)
+	end))
+	table.insert(state.connections, inst.Destroying:Connect(function()
+		unregisterMower(inst)
+	end))
+
+	updateDiegeticGauge(state)
+	setupFuelCapPrompt(state)
 end
 
 function FuelServer.reset()
-	table.clear(pouringPlayers)
-	syncPouringAttribute()
 	for _, player in ipairs(Players:GetPlayers()) do
 		local owned = findOwnedTool(player, Config.FUEL_CAN_TOOL)
 		if owned then
@@ -310,24 +396,16 @@ function FuelServer.reset()
 			prompt.ActionText = "Ambil Jeriken"
 		end
 	end
-	if mower then
-		mower:SetAttribute("Fuel", Config.FUEL_MAX)
+
+	for _, state in pairs(mowerStates) do
+		table.clear(state.pouringPlayers)
+		syncPouringAttribute(state)
+		state.model:SetAttribute("Fuel", Config.FUEL_MAX)
+		updateDiegeticGauge(state)
 	end
-	updateDiegeticGauge()
 end
 
 function FuelServer.init(remotesFolder: Folder)
-	mower = workspace:WaitForChild(Config.MOWER_NAME) :: Model
-	chassis = mower:WaitForChild("Chassis") :: BasePart
-	driveSeat = mower:WaitForChild("DriveSeat") :: VehicleSeat
-	fuelCap = mower:FindFirstChild("FuelCap") :: BasePart?
-	fuelGaugeFill = mower:FindFirstChild("FuelGaugeFill") :: BasePart?
-
-	if fuelGaugeFill then
-		gaugeOrigSize = fuelGaugeFill.Size
-		gaugeFullSizeX = (fuelGaugeFill:GetAttribute("FullSizeX") :: number?) or gaugeOrigSize.X
-	end
-
 	local mapFolder = workspace:WaitForChild(Config.MAP_NAME)
 	fuelCanModel = mapFolder:FindFirstChild(Config.FUEL_CAN_MODEL) :: Model?
 	refillStation = mapFolder:FindFirstChild(Config.FUEL_REFILL_STATION) :: BasePart?
@@ -348,23 +426,47 @@ function FuelServer.init(remotesFolder: Folder)
 		ev.Parent = remotesFolder
 	end
 
-	if mower:GetAttribute("Fuel") == nil then
-		mower:SetAttribute("Fuel", Config.FUEL_MAX)
-	end
-	if mower:GetAttribute("IsPouringFuel") == nil then
-		mower:SetAttribute("IsPouringFuel", false)
-	end
-
-	mower:GetAttributeChangedSignal("Fuel"):Connect(updateDiegeticGauge)
-	updateDiegeticGauge()
-
 	setupFuelCanPrompt()
 	setupRefillStationPrompt()
-	setupFuelCapPrompt()
+
+	local function watchTaggedMower(inst: Instance)
+		if not inst:IsA("Model") or ancestryConns[inst] then
+			return
+		end
+		ancestryConns[inst] = inst.AncestryChanged:Connect(function()
+			if inst:IsDescendantOf(workspace) then
+				registerMower(inst)
+			else
+				unregisterMower(inst)
+			end
+		end)
+		if inst:IsDescendantOf(workspace) then
+			registerMower(inst)
+		end
+	end
+
+	local function unwatchTaggedMower(inst: Instance)
+		local conn = ancestryConns[inst]
+		if conn then
+			conn:Disconnect()
+			ancestryConns[inst] = nil
+		end
+		unregisterMower(inst)
+	end
+
+	for _, inst in ipairs(CollectionService:GetTagged(Config.MOWER_TAG)) do
+		watchTaggedMower(inst)
+	end
+	CollectionService:GetInstanceAddedSignal(Config.MOWER_TAG):Connect(watchTaggedMower)
+	CollectionService:GetInstanceRemovedSignal(Config.MOWER_TAG):Connect(unwatchTaggedMower)
 
 	Players.PlayerRemoving:Connect(function(player: Player)
-		pouringPlayers[player] = nil
-		syncPouringAttribute()
+		for _, state in pairs(mowerStates) do
+			if state.pouringPlayers[player] then
+				state.pouringPlayers[player] = nil
+				syncPouringAttribute(state)
+			end
+		end
 		local owned = findOwnedTool(player, Config.FUEL_CAN_TOOL)
 		if owned and fuelCanModel then
 			local curFuel = (owned:GetAttribute("CurrentFuel") :: number?) or Config.FUEL_MAX
@@ -379,46 +481,50 @@ function FuelServer.init(remotesFolder: Folder)
 		end
 	end)
 
+	-- Independent fuel consumption loop across all tagged mowers
 	task.spawn(function()
 		while true do
 			task.wait(DRAIN_STEP)
-			if mower:GetAttribute("EngineOn") ~= true then
-				continue
-			end
+			for _, state in pairs(mowerStates) do
+				local mowerModel = state.model
+				if mowerModel:GetAttribute("EngineOn") ~= true then
+					continue
+				end
 
-			local curFuel = (mower:GetAttribute("Fuel") :: number?) or 0
-			if curFuel <= 0 then
-				mower:SetAttribute("Fuel", 0)
-				mower:SetAttribute("EngineOn", false)
-				mower:SetAttribute("BladeEngaged", false)
-				continue
-			end
+				local curFuel = (mowerModel:GetAttribute("Fuel") :: number?) or 0
+				if curFuel <= 0 then
+					mowerModel:SetAttribute("Fuel", 0)
+					mowerModel:SetAttribute("EngineOn", false)
+					mowerModel:SetAttribute("BladeEngaged", false)
+					continue
+				end
 
-			local speed = chassis.AssemblyLinearVelocity.Magnitude
-			local rate = if speed >= Config.MIN_CUT_SPEED then Config.FUEL_DRAIN_MOVING else Config.FUEL_DRAIN_IDLE
-			if mower:GetAttribute("BladeEngaged") == true then
-				rate += Config.FUEL_DRAIN_BLADES_EXTRA
-			end
+				local speed = state.chassis.AssemblyLinearVelocity.Magnitude
+				local rate = if speed >= Config.MIN_CUT_SPEED then Config.FUEL_DRAIN_MOVING else Config.FUEL_DRAIN_IDLE
+				if mowerModel:GetAttribute("BladeEngaged") == true then
+					rate += Config.FUEL_DRAIN_BLADES_EXTRA
+				end
 
-			local nextFuel = math.max(0, curFuel - rate * DRAIN_STEP)
-			mower:SetAttribute("Fuel", nextFuel)
+				local nextFuel = math.max(0, curFuel - rate * DRAIN_STEP)
+				mowerModel:SetAttribute("Fuel", nextFuel)
 
-			if nextFuel <= 0 then
-				mower:SetAttribute("Fuel", 0)
-				mower:SetAttribute("EngineOn", false)
-				mower:SetAttribute("BladeEngaged", false)
-				local occ = driveSeat.Occupant
-				if occ and occ.Parent then
-					local driver = Players:GetPlayerFromCharacter(occ.Parent)
-					if driver then
-						alertRemote:FireClient(driver, "Bensin habis! Ambil jeriken di teras.")
+				if nextFuel <= 0 then
+					mowerModel:SetAttribute("Fuel", 0)
+					mowerModel:SetAttribute("EngineOn", false)
+					mowerModel:SetAttribute("BladeEngaged", false)
+					local occ = state.driveSeat.Occupant
+					if occ and occ.Parent then
+						local driver = Players:GetPlayerFromCharacter(occ.Parent)
+						if driver then
+							alertRemote:FireClient(driver, "Bensin habis! Ambil jeriken di teras.")
+						end
 					end
 				end
 			end
 		end
 	end)
 
-	print("[FuelServer] Initialized (S112-1)")
+	print("[FuelServer] Initialized multi-mower fuel system (S12-1)")
 end
 
 return FuelServer

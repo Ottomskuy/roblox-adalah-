@@ -1,5 +1,6 @@
 --!strict
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -9,20 +10,27 @@ local GrassGridServer = require(script.Parent:WaitForChild("GrassGridServer"))
 
 local MowerServer = {}
 
-local mower: Model
-local chassis: BasePart
-local driveSeat: VehicleSeat
-local bladeDeck: BasePart
-local hingeRL: HingeConstraint
-local hingeRR: HingeConstraint
-local steerFL: HingeConstraint
-local steerFR: HingeConstraint
-local grassParticles: ParticleEmitter?
-local sparkParticles: ParticleEmitter?
+type MowerState = {
+	model: Model,
+	chassis: BasePart,
+	driveSeat: VehicleSeat,
+	bladeDeck: BasePart,
+	hingeRL: HingeConstraint,
+	hingeRR: HingeConstraint,
+	steerFL: HingeConstraint,
+	steerFR: HingeConstraint,
+	grassParticles: ParticleEmitter?,
+	sparkParticles: ParticleEmitter?,
+	initialCFrame: CFrame,
+	lastSidewalkWarn: number,
+	connections: { RBXScriptConnection },
+}
+
+local mowers: { [Model]: MowerState } = {}
+local ancestryConns: { [Instance]: RBXScriptConnection } = {}
 local sidewalkPart: BasePart?
 local actionRemote: RemoteEvent
 local alertRemote: RemoteEvent
-local initialMowerCFrame: CFrame
 
 local function isPointOverPart(pos: Vector3, part: BasePart): boolean
 	local localPos = part.CFrame:PointToObjectSpace(pos)
@@ -30,87 +38,106 @@ local function isPointOverPart(pos: Vector3, part: BasePart): boolean
 	return math.abs(localPos.X) <= half.X and math.abs(localPos.Z) <= half.Z
 end
 
-local function brakeWheels()
-	hingeRL.AngularVelocity = 0
-	hingeRR.AngularVelocity = 0
-	steerFL.TargetAngle = 0
-	steerFR.TargetAngle = 0
+local function findTaggedMowerAncestor(inst: Instance?): Model?
+	local cur: Instance? = inst
+	while cur and cur ~= workspace do
+		if cur:IsA("Model") and CollectionService:HasTag(cur, Config.MOWER_TAG) then
+			return cur
+		end
+		cur = cur.Parent
+	end
+	return nil
 end
 
-local function setChassisNetworkOwner(player: Player?)
+local function brakeWheels(state: MowerState)
+	state.hingeRL.AngularVelocity = 0
+	state.hingeRR.AngularVelocity = 0
+	state.steerFL.TargetAngle = 0
+	state.steerFR.TargetAngle = 0
+end
+
+local function setChassisNetworkOwner(state: MowerState, player: Player?)
 	local ok, err = pcall(function()
-		chassis:SetNetworkOwner(player)
+		state.chassis:SetNetworkOwner(player)
 	end)
 	if not ok then
-		warn("[MowerServer] Failed to set NetworkOwner:", err)
+		warn("[MowerServer] Failed to set NetworkOwner on " .. state.model.Name .. ":", err)
 	end
 end
 
-local function applyEngineState(engineOn: boolean)
-	mower:SetAttribute("EngineOn", engineOn)
+local function setCuttingFeedback(state: MowerState, cutting: boolean)
+	if state.grassParticles then
+		state.grassParticles.Enabled = cutting
+	end
+	if state.model:GetAttribute("IsCutting") ~= cutting then
+		state.model:SetAttribute("IsCutting", cutting)
+	end
+end
+
+local function setSparkFeedback(state: MowerState, active: boolean)
+	if state.sparkParticles then
+		state.sparkParticles.Enabled = active
+	end
+	if state.model:GetAttribute("SparkActive") ~= active then
+		state.model:SetAttribute("SparkActive", active)
+	end
+end
+
+local function applyEngineState(state: MowerState, engineOn: boolean)
+	state.model:SetAttribute("EngineOn", engineOn)
 	if not engineOn then
-		brakeWheels()
-		-- Blades stop when engine shuts off
-		if mower:GetAttribute("BladeEngaged") == true then
-			mower:SetAttribute("BladeEngaged", false)
+		brakeWheels(state)
+		if state.model:GetAttribute("BladeEngaged") == true then
+			state.model:SetAttribute("BladeEngaged", false)
 		end
+		setCuttingFeedback(state, false)
+		setSparkFeedback(state, false)
 	end
 end
 
-local function setCuttingFeedback(cutting: boolean)
-	if grassParticles then
-		grassParticles.Enabled = cutting
+local function unregisterMower(inst: Instance)
+	if not inst:IsA("Model") then
+		return
 	end
-	if mower:GetAttribute("IsCutting") ~= cutting then
-		mower:SetAttribute("IsCutting", cutting)
+	local state = mowers[inst]
+	if not state then
+		return
 	end
+	for i = 1, #state.connections do
+		state.connections[i]:Disconnect()
+	end
+	table.clear(state.connections)
+	mowers[inst] = nil
+	print("[MowerServer] Unregistered mower:", inst.Name)
 end
 
-local function setSparkFeedback(active: boolean)
-	if sparkParticles then
-		sparkParticles.Enabled = active
+local function registerMower(inst: Instance)
+	if not inst:IsA("Model") or mowers[inst] then
+		return
 	end
-	if mower:GetAttribute("SparkActive") ~= active then
-		mower:SetAttribute("SparkActive", active)
+	if not inst:IsDescendantOf(workspace) then
+		return
 	end
-end
 
-function MowerServer.resetMower()
-	local occupant = driveSeat.Occupant
-	if occupant then
-		occupant.Sit = false
+	local chassis = inst:FindFirstChild("Chassis") :: BasePart?
+	local driveSeat = inst:FindFirstChild("DriveSeat") :: VehicleSeat?
+	local bladeDeck = inst:FindFirstChild("BladeDeck") :: BasePart?
+	if not chassis or not driveSeat or not bladeDeck then
+		warn("[MowerServer] Skipping tagged Mower missing Chassis/DriveSeat/BladeDeck:", inst:GetFullName())
+		return
 	end
-	applyEngineState(false)
-	setCuttingFeedback(false)
-	setSparkFeedback(false)
-	mower:SetAttribute("Fuel", 100)
-	mower:SetAttribute("RadioOn", false)
 
-	for _, desc in ipairs(mower:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			desc.AssemblyLinearVelocity = Vector3.zero
-			desc.AssemblyAngularVelocity = Vector3.zero
-		end
+	local hingeRL = chassis:FindFirstChild("Hinge_Wheel_RL") :: HingeConstraint?
+	local hingeRR = chassis:FindFirstChild("Hinge_Wheel_RR") :: HingeConstraint?
+	local steerFL = chassis:FindFirstChild("Steer_FL") :: HingeConstraint?
+	local steerFR = chassis:FindFirstChild("Steer_FR") :: HingeConstraint?
+	if not hingeRL or not hingeRR or not steerFL or not steerFR then
+		warn("[MowerServer] Skipping tagged Mower missing HingeConstraints:", inst:GetFullName())
+		return
 	end
-	if initialMowerCFrame then
-		mower:PivotTo(initialMowerCFrame)
-	end
-end
 
-function MowerServer.init(remotesFolder: Folder)
-	mower = workspace:WaitForChild(Config.MOWER_NAME) :: Model
-	initialMowerCFrame = mower:GetPivot()
-	chassis = mower:WaitForChild("Chassis") :: BasePart
-	driveSeat = mower:WaitForChild("DriveSeat") :: VehicleSeat
-	bladeDeck = mower:WaitForChild("BladeDeck") :: BasePart
-
-	-- Exact HingeConstraint names under Chassis (verified from Studio rig)
-	hingeRL = chassis:WaitForChild("Hinge_Wheel_RL") :: HingeConstraint
-	hingeRR = chassis:WaitForChild("Hinge_Wheel_RR") :: HingeConstraint
-	steerFL = chassis:WaitForChild("Steer_FL") :: HingeConstraint
-	steerFR = chassis:WaitForChild("Steer_FR") :: HingeConstraint
-
-	local grassChute = mower:FindFirstChild("GrassChute")
+	local grassParticles: ParticleEmitter? = nil
+	local grassChute = inst:FindFirstChild("GrassChute")
 	if grassChute then
 		local attach = grassChute:FindFirstChild("ChuteAttachment")
 		if attach then
@@ -118,55 +145,124 @@ function MowerServer.init(remotesFolder: Folder)
 		end
 	end
 
+	local sparkParticles: ParticleEmitter? = nil
 	local sparkAttach = bladeDeck:FindFirstChild("SparkAttachment")
 	if sparkAttach then
 		sparkParticles = sparkAttach:FindFirstChild("SparkParticles") :: ParticleEmitter?
 	end
 
-	local mapFolder = workspace:WaitForChild(Config.MAP_NAME)
-	sidewalkPart = mapFolder:FindFirstChild(Config.SIDEWALK_NAME) :: BasePart?
+	local state: MowerState = {
+		model = inst,
+		chassis = chassis,
+		driveSeat = driveSeat,
+		bladeDeck = bladeDeck,
+		hingeRL = hingeRL,
+		hingeRR = hingeRR,
+		steerFL = steerFL,
+		steerFR = steerFR,
+		grassParticles = grassParticles,
+		sparkParticles = sparkParticles,
+		initialCFrame = inst:GetPivot(),
+		lastSidewalkWarn = 0,
+		connections = {},
+	}
 
-	-- Ensure initial attributes & parked brake state
-	local initialEngine = (mower:GetAttribute("EngineOn") :: boolean?) or false
-	applyEngineState(initialEngine)
-	if mower:GetAttribute("BladeEngaged") == nil then
-		mower:SetAttribute("BladeEngaged", false)
-	end
-	if mower:GetAttribute("RadioOn") == nil then
-		mower:SetAttribute("RadioOn", false)
-	end
-	if mower:GetAttribute("SparkActive") == nil then
-		mower:SetAttribute("SparkActive", false)
-	end
-	brakeWheels()
-	setCuttingFeedback(false)
-	setSparkFeedback(false)
+	mowers[inst] = state
 
-	mower:GetAttributeChangedSignal("EngineOn"):Connect(function()
-		if mower:GetAttribute("EngineOn") ~= true then
-			brakeWheels()
-			if mower:GetAttribute("BladeEngaged") == true then
-				mower:SetAttribute("BladeEngaged", false)
+	-- Ensure default attributes
+	local initialEngine = (inst:GetAttribute("EngineOn") :: boolean?) or false
+	if inst:GetAttribute("BladeEngaged") == nil then
+		inst:SetAttribute("BladeEngaged", false)
+	end
+	if inst:GetAttribute("Fuel") == nil then
+		inst:SetAttribute("Fuel", Config.FUEL_MAX)
+	end
+	if inst:GetAttribute("RadioOn") == nil then
+		inst:SetAttribute("RadioOn", false)
+	end
+	if inst:GetAttribute("SparkActive") == nil then
+		inst:SetAttribute("SparkActive", false)
+	end
+	if inst:GetAttribute("IsCutting") == nil then
+		inst:SetAttribute("IsCutting", false)
+	end
+	applyEngineState(state, initialEngine)
+	brakeWheels(state)
+	setCuttingFeedback(state, false)
+	setSparkFeedback(state, false)
+
+	table.insert(state.connections, inst:GetAttributeChangedSignal("EngineOn"):Connect(function()
+		if inst:GetAttribute("EngineOn") ~= true then
+			brakeWheels(state)
+			if inst:GetAttribute("BladeEngaged") == true then
+				inst:SetAttribute("BladeEngaged", false)
 			end
-			setCuttingFeedback(false)
-			setSparkFeedback(false)
+			setCuttingFeedback(state, false)
+			setSparkFeedback(state, false)
 		end
-	end)
+	end))
 
-	-- Manage NetworkOwnership & auto-brake when driver sits or exits
-	driveSeat:GetPropertyChangedSignal("Occupant"):Connect(function()
+	table.insert(state.connections, driveSeat:GetPropertyChangedSignal("Occupant"):Connect(function()
 		local occupant = driveSeat.Occupant
 		if occupant and occupant.Parent then
+			occupant:UnequipTools()
 			local driver = Players:GetPlayerFromCharacter(occupant.Parent)
 			if driver then
-				setChassisNetworkOwner(driver)
+				setChassisNetworkOwner(state, driver)
 				return
 			end
 		end
-		-- Driver exited: return ownership to server and apply brake
-		setChassisNetworkOwner(nil)
-		brakeWheels()
-	end)
+		setChassisNetworkOwner(state, nil)
+		brakeWheels(state)
+	end))
+
+	table.insert(state.connections, inst.Destroying:Connect(function()
+		unregisterMower(inst)
+	end))
+
+	print("[MowerServer] Registered mower:", inst.Name)
+end
+
+local function resetSingleMower(state: MowerState)
+	local occupant = state.driveSeat.Occupant
+	if occupant then
+		occupant.Sit = false
+	end
+	applyEngineState(state, false)
+	setCuttingFeedback(state, false)
+	setSparkFeedback(state, false)
+	state.model:SetAttribute("Fuel", Config.FUEL_MAX)
+	state.model:SetAttribute("RadioOn", false)
+	state.lastSidewalkWarn = 0
+
+	for _, desc in ipairs(state.model:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			desc.AssemblyLinearVelocity = Vector3.zero
+			desc.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+	state.model:PivotTo(state.initialCFrame)
+	setChassisNetworkOwner(state, nil)
+end
+
+function MowerServer.resetAllMowers()
+	for _, state in pairs(mowers) do
+		resetSingleMower(state)
+	end
+end
+
+-- Backwards-compatible alias
+function MowerServer.resetMower()
+	MowerServer.resetAllMowers()
+end
+
+function MowerServer.getMowerStates(): { [Model]: MowerState }
+	return mowers
+end
+
+function MowerServer.init(remotesFolder: Folder)
+	local mapFolder = workspace:WaitForChild(Config.MAP_NAME)
+	sidewalkPart = mapFolder:FindFirstChild(Config.SIDEWALK_NAME) :: BasePart?
 
 	-- Remotes
 	actionRemote = remotesFolder:FindFirstChild(Config.REMOTE_MOWER_ACTION) :: RemoteEvent
@@ -183,95 +279,140 @@ function MowerServer.init(remotesFolder: Folder)
 		alertRemote.Parent = remotesFolder
 	end
 
-	-- Handle client requests (validated server-side)
-	actionRemote.OnServerEvent:Connect(function(player: Player, action: string)
-		local occupant = driveSeat.Occupant
-		if not occupant then
+	local function watchTaggedMower(inst: Instance)
+		if not inst:IsA("Model") or ancestryConns[inst] then
 			return
 		end
+		ancestryConns[inst] = inst.AncestryChanged:Connect(function()
+			if inst:IsDescendantOf(workspace) then
+				registerMower(inst)
+			else
+				unregisterMower(inst)
+			end
+		end)
+		if inst:IsDescendantOf(workspace) then
+			registerMower(inst)
+		end
+	end
+
+	local function unwatchTaggedMower(inst: Instance)
+		local conn = ancestryConns[inst]
+		if conn then
+			conn:Disconnect()
+			ancestryConns[inst] = nil
+		end
+		unregisterMower(inst)
+	end
+
+	-- Register existing & future tagged mowers (ignoring templates outside Workspace)
+	for _, inst in ipairs(CollectionService:GetTagged(Config.MOWER_TAG)) do
+		watchTaggedMower(inst)
+	end
+	CollectionService:GetInstanceAddedSignal(Config.MOWER_TAG):Connect(watchTaggedMower)
+	CollectionService:GetInstanceRemovedSignal(Config.MOWER_TAG):Connect(unwatchTaggedMower)
+
+	-- Server-authoritative routing strictly via sender's Humanoid.SeatPart -> tagged Mower ancestor
+	actionRemote.OnServerEvent:Connect(function(player: Player, action: string)
 		local character = player.Character
-		if not character or occupant.Parent ~= character then
+		if not character then
+			return
+		end
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if not humanoid then
+			return
+		end
+		local seatPart = humanoid.SeatPart
+		if not seatPart or seatPart.Name ~= "DriveSeat" then
+			return
+		end
+
+		local mowerModel = findTaggedMowerAncestor(seatPart)
+		if not mowerModel then
+			return
+		end
+		local state = mowers[mowerModel]
+		if not state or state.driveSeat ~= seatPart then
 			return
 		end
 
 		if action == "ToggleEngine" then
-			local cur = mower:GetAttribute("EngineOn") == true
+			local cur = mowerModel:GetAttribute("EngineOn") == true
 			if not cur then
-				local fuel = (mower:GetAttribute("Fuel") :: number?) or 0
+				local fuel = (mowerModel:GetAttribute("Fuel") :: number?) or 0
 				if fuel <= 0 then
 					alertRemote:FireClient(player, "Bensin habis! Ambil jeriken di teras.")
 					return
 				end
 			end
-			applyEngineState(not cur)
+			applyEngineState(state, not cur)
 		elseif action == "ToggleBlades" then
-			if mower:GetAttribute("EngineOn") ~= true then
+			if mowerModel:GetAttribute("EngineOn") ~= true then
 				alertRemote:FireClient(player, "Engine is OFF. Hold [E] to start.")
 				return
 			end
-			local cur = mower:GetAttribute("BladeEngaged") == true
-			mower:SetAttribute("BladeEngaged", not cur)
+			local cur = mowerModel:GetAttribute("BladeEngaged") == true
+			mowerModel:SetAttribute("BladeEngaged", not cur)
 		elseif action == "ToggleRadio" then
-			local cur = mower:GetAttribute("RadioOn") == true
-			mower:SetAttribute("RadioOn", not cur)
+			local cur = mowerModel:GetAttribute("RadioOn") == true
+			mowerModel:SetAttribute("RadioOn", not cur)
 		end
 	end)
 
-	-- Mowing & sidewalk check loop
+	-- Independent mowing & sidewalk check loop across all registered mowers
 	task.spawn(function()
-		local lastSidewalkWarn = 0
 		while true do
 			task.wait(Config.CUT_POLL_INTERVAL)
-			local engineOn = mower:GetAttribute("EngineOn") == true
-			local bladesOn = mower:GetAttribute("BladeEngaged") == true
+			local now = os.clock()
 
-			if not engineOn or not bladesOn then
-				setCuttingFeedback(false)
-				setSparkFeedback(false)
-				continue
-			end
+			for _, state in pairs(mowers) do
+				local mowerModel = state.model
+				local engineOn = mowerModel:GetAttribute("EngineOn") == true
+				local bladesOn = mowerModel:GetAttribute("BladeEngaged") == true
 
-			local deckCF = bladeDeck.CFrame
-			local deckPos = deckCF.Position
-			local speed = bladeDeck.AssemblyLinearVelocity.Magnitude
+				if not engineOn or not bladesOn then
+					setCuttingFeedback(state, false)
+					setSparkFeedback(state, false)
+					continue
+				end
 
-			-- Check sidewalk warning + sparks
-			if sidewalkPart and isPointOverPart(deckPos, sidewalkPart) then
-				setCuttingFeedback(false)
-				setSparkFeedback(true)
-				if os.clock() - lastSidewalkWarn >= 1.5 then
-					lastSidewalkWarn = os.clock()
-					local msg = "WARNING: Blades engaged over Sidewalk! (Spark risk)"
-					warn("[MowerServer] " .. msg)
-					local occupant = driveSeat.Occupant
-					if occupant and occupant.Parent then
-						local plr = Players:GetPlayerFromCharacter(occupant.Parent)
-						if plr then
-							alertRemote:FireClient(plr, msg)
+				local deckCF = state.bladeDeck.CFrame
+				local deckPos = deckCF.Position
+				local speed = state.bladeDeck.AssemblyLinearVelocity.Magnitude
+
+				-- Check sidewalk warning + sparks
+				if sidewalkPart and isPointOverPart(deckPos, sidewalkPart) then
+					setCuttingFeedback(state, false)
+					setSparkFeedback(state, true)
+					if now - state.lastSidewalkWarn >= 1.5 then
+						state.lastSidewalkWarn = now
+						local msg = "WARNING: Blades engaged over Sidewalk! (Spark risk)"
+						warn("[MowerServer] [" .. mowerModel.Name .. "] " .. msg)
+						local occupant = state.driveSeat.Occupant
+						if occupant and occupant.Parent then
+							local plr = Players:GetPlayerFromCharacter(occupant.Parent)
+							if plr then
+								alertRemote:FireClient(plr, msg)
+							end
 						end
 					end
+					continue
 				end
-				continue
-			end
 
-			setSparkFeedback(false)
+				setSparkFeedback(state, false)
 
-			-- Cut lawn if moving (checks full rotated BladeDeck OBB)
-			local cutWidth = (mower:GetAttribute("CutWidth") :: number?) or bladeDeck.Size.X
-			if speed >= Config.MIN_CUT_SPEED and GrassGridServer.isDeckOverLawn(deckCF, cutWidth, bladeDeck.Size.Z) then
-				local newlyCut = GrassGridServer.cutArea(
-					deckCF,
-					cutWidth,
-					bladeDeck.Size.Z
-				)
-				setCuttingFeedback(newlyCut > 0)
-			else
-				setCuttingFeedback(false)
+				-- Cut lawn if moving (checks full rotated BladeDeck OBB)
+				local cutWidth = (mowerModel:GetAttribute("CutWidth") :: number?) or state.bladeDeck.Size.X
+				if speed >= Config.MIN_CUT_SPEED and GrassGridServer.isDeckOverLawn(deckCF, cutWidth, state.bladeDeck.Size.Z) then
+					local newlyCut = GrassGridServer.cutArea(deckCF, cutWidth, state.bladeDeck.Size.Z)
+					setCuttingFeedback(state, newlyCut > 0)
+				else
+					setCuttingFeedback(state, false)
+				end
 			end
 		end
 	end)
 
-	print("[MowerServer] Initialized and bound to Workspace.Mower")
+	print("[MowerServer] Initialized multi-mower system (tag=" .. Config.MOWER_TAG .. ")")
 end
 
 return MowerServer

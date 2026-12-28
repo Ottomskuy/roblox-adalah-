@@ -49,12 +49,4 @@ MowerController.init(remotesFolder)
 StrimmerController.init(remotesFolder)
 FuelPromptController.init()
 
-local mower = workspace:WaitForChild(Config.MOWER_NAME) :: Model
-local function syncFuelHUD()
-	local fuel = (mower:GetAttribute("Fuel") :: number?) or Config.FUEL_MAX
-	HUD.setFuel(fuel, Config.FUEL_MAX)
-end
-mower:GetAttributeChangedSignal("Fuel"):Connect(syncFuelHUD)
-syncFuelHUD()
-
-print("[One More Lawn] Client initialized (Sprint 1-1-2)")
+print("[One More Lawn] Client initialized (Sprint 1-2: Multi-Mower)")

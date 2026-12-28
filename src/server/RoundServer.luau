@@ -101,7 +101,7 @@ local function resetRound()
 	lastResetTime = now
 
 	GrassGridServer.resetGrid()
-	MowerServer.resetMower()
+	MowerServer.resetAllMowers()
 	FuelServer.reset()
 	StrimmerServer.reset()
 
