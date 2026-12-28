@@ -57,3 +57,30 @@ Dokumen ini adalah aturan wajib bagi seluruh AI coding assistant (Antigravity, C
 1. Pastikan semua file lolos `--!strict` dan tidak ada path objek yang menyimpang dari `SCENE_MANIFEST.md`.
 2. Pastikan tidak ada perubahan yang merusak `default.project.json` atau menambah mapping `Workspace`/`Lighting`.
 3. Berikan ringkasan file yang diubah beserta checklist pengujian singkat di Play Mode.
+
+---
+
+## 5. Protokol Anti-Bug & Verifikasi Wajib (Definition of Done)
+
+### Satu Jalur Sinkronisasi (Anti Split-Brain)
+
+- Jangan pernah membiarkan file di `src/` berbeda dari script aktif yang digunakan di Roblox Studio.
+- Jika menggunakan Roblox Studio MCP untuk menyinkronkan script, lakukan *overwrite* pada script yang sudah ada. Jangan membuat Instance script baru jika modul dengan nama yang sama sudah tersedia.
+- Setelah sinkronisasi, periksa `ReplicatedStorage.Shared`, `ServerScriptService.Server`, dan `StarterPlayer.StarterPlayerScripts.Client` untuk memastikan tidak ada modul duplikat.
+
+### Self-Check Otomatis Sebelum Melapor "Selesai"
+
+- Sebelum menutup tugas, jalankan audit singkat melalui Roblox Studio MCP menggunakan `execute_luau` dan `get_console_output`.
+- Audit wajib memastikan:
+  1. Setiap modul yang diharapkan hadir tepat satu kali; tidak ada modul yang hilang atau duplikat.
+  2. Script aktif di Studio cocok dengan versi terbaru di `src/`.
+  3. Output tidak berisi error merah maupun peringatan `Infinite yield`.
+  4. Semua mower di `Workspace` yang bertag `"Mower"` terdaftar; `MowerTemplate` di `ReplicatedStorage` tidak ikut didaftarkan.
+  5. Rantai audio `AudioController` tetap utuh: `AudioListener` → `Wire` → `AudioDeviceOutput`, termasuk koneksinya ke rig mower.
+  6. `ResetRound` dapat dijalankan tanpa error.
+- Jika salah satu pemeriksaan gagal atau Roblox Studio MCP tidak tersedia, laporkan dengan jelas sebagai belum terverifikasi; jangan mengklaim tugas selesai/lolos verifikasi.
+
+### Aturan Sentuh Minimal (Anti-Regresi)
+
+- Saat menambah fitur baru, jangan mengubah logika `AudioController`, `GrassGridServer`, atau fisika `HingeConstraint`, kecuali perubahan itu memang diminta dalam tugas.
+- Jika refactor menyentuh lebih dari dua file, periksa ulang seluruh pemanggil fungsi di `src/`, termasuk `require` dan argumennya.
