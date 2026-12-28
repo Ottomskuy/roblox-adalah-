@@ -1,6 +1,11 @@
 --!strict
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
 
 local HUD = {}
 
@@ -8,12 +13,15 @@ local screenGui: ScreenGui
 local crosshair: Frame
 local statusLabel: TextLabel
 local coverageLabel: TextLabel
+local fuelLabel: TextLabel
 local alertLabel: TextLabel
 local targetBanner: TextLabel
 local promptLabel: TextLabel
 local startBarBg: Frame
 local startBarFill: Frame
 local alertHideToken = 0
+local isFuelLow = false
+local isFuelEmpty = false
 
 function HUD.init()
 	local player = Players.LocalPlayer
@@ -75,8 +83,8 @@ function HUD.init()
 	-- Bottom-left minimalist status panel
 	local panel = Instance.new("Frame")
 	panel.Name = "StatusPanel"
-	panel.Size = UDim2.fromOffset(435, 92)
-	panel.Position = UDim2.new(0, 20, 1, -112)
+	panel.Size = UDim2.fromOffset(435, 114)
+	panel.Position = UDim2.new(0, 20, 1, -134)
 	panel.BackgroundColor3 = Color3.fromRGB(22, 24, 20)
 	panel.BackgroundTransparency = 0.25
 	panel.BorderSizePixel = 0
@@ -115,10 +123,22 @@ function HUD.init()
 	coverageLabel.Text = "Coverage: 0.0% / 95%"
 	coverageLabel.Parent = panel
 
+	fuelLabel = Instance.new("TextLabel")
+	fuelLabel.Name = "Fuel"
+	fuelLabel.Size = UDim2.new(1, -20, 0, 20)
+	fuelLabel.Position = UDim2.fromOffset(10, 58)
+	fuelLabel.BackgroundTransparency = 1
+	fuelLabel.Font = Enum.Font.RobotoMono
+	fuelLabel.TextSize = 14
+	fuelLabel.TextXAlignment = Enum.TextXAlignment.Left
+	fuelLabel.TextColor3 = Color3.fromRGB(220, 232, 206)
+	fuelLabel.Text = "Fuel: 100%"
+	fuelLabel.Parent = panel
+
 	local hintLabel = Instance.new("TextLabel")
 	hintLabel.Name = "Hint"
 	hintLabel.Size = UDim2.new(1, -20, 0, 20)
-	hintLabel.Position = UDim2.fromOffset(10, 62)
+	hintLabel.Position = UDim2.fromOffset(10, 84)
 	hintLabel.BackgroundTransparency = 1
 	hintLabel.Font = Enum.Font.RobotoMono
 	hintLabel.TextSize = 12
@@ -189,6 +209,38 @@ function HUD.init()
 	local bannerCorner = Instance.new("UICorner")
 	bannerCorner.CornerRadius = UDim.new(0, 6)
 	bannerCorner.Parent = targetBanner
+
+	-- Subtle red pulse on fuelLabel when low (<= FUEL_LOW_THRESHOLD)
+	RunService.RenderStepped:Connect(function()
+		if not fuelLabel then
+			return
+		end
+		if isFuelEmpty then
+			local pulse = 0.5 + 0.5 * math.sin(os.clock() * 8)
+			fuelLabel.TextColor3 = Color3.fromRGB(235, 65, 55):Lerp(Color3.fromRGB(255, 165, 145), pulse * 0.45)
+		elseif isFuelLow then
+			local pulse = 0.5 + 0.5 * math.sin(os.clock() * 5.5)
+			fuelLabel.TextColor3 = Color3.fromRGB(240, 110, 70):Lerp(Color3.fromRGB(255, 210, 120), pulse)
+		end
+	end)
+end
+
+function HUD.setFuel(fuel: number, maxFuel: number)
+	if not fuelLabel then
+		return
+	end
+	local pct = math.clamp(math.round((fuel / math.max(1, maxFuel)) * 100), 0, 100)
+	isFuelEmpty = (fuel <= 0.01)
+	isFuelLow = (not isFuelEmpty) and (fuel <= Config.FUEL_LOW_THRESHOLD)
+
+	if isFuelEmpty then
+		fuelLabel.Text = "Fuel: 0% (HABIS)"
+	else
+		fuelLabel.Text = string.format("Fuel: %d%%", pct)
+		if not isFuelLow then
+			fuelLabel.TextColor3 = Color3.fromRGB(220, 232, 206)
+		end
+	end
 end
 
 function HUD.setMowerStatus(engineOn: boolean, bladesOn: boolean)

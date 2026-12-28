@@ -14,8 +14,12 @@ end
 
 local GrassGridServer = require(script.Parent:WaitForChild("GrassGridServer"))
 local MowerServer = require(script.Parent:WaitForChild("MowerServer"))
+local FuelServer = require(script.Parent:WaitForChild("FuelServer"))
+local StrimmerServer = require(script.Parent:WaitForChild("StrimmerServer"))
 
 GrassGridServer.init(remotesFolder :: Folder)
 MowerServer.init(remotesFolder :: Folder)
+FuelServer.init(remotesFolder :: Folder)
+StrimmerServer.init(remotesFolder :: Folder)
 
-print("[One More Lawn] Server initialized (Sprint 1-1-1)")
+print("[One More Lawn] Server initialized (Sprint 1-1-2: Fuel & Strimmer)")

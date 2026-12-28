@@ -96,10 +96,12 @@ function MowerServer.init(remotesFolder: Folder)
 	brakeWheels()
 	setCuttingFeedback(false)
 
-	-- Manage NetworkOwnership & auto-brake when driver sits or exits
+	-- Manage NetworkOwnership, auto-unequip tools, & auto-brake when driver sits or exits
 	driveSeat:GetPropertyChangedSignal("Occupant"):Connect(function()
 		local occupant = driveSeat.Occupant
 		if occupant and occupant.Parent then
+			-- Auto-unequip StrimmerTool / FuelCanTool so held tools do not interfere with driving
+			occupant:UnequipTools()
 			local driver = Players:GetPlayerFromCharacter(occupant.Parent)
 			if driver then
 				setChassisNetworkOwner(driver)
@@ -109,6 +111,17 @@ function MowerServer.init(remotesFolder: Folder)
 		-- Driver exited: return ownership to server and apply brake
 		setChassisNetworkOwner(nil)
 		brakeWheels()
+	end)
+
+	-- React if another module (e.g. FuelServer) shuts the engine off
+	mower:GetAttributeChangedSignal("EngineOn"):Connect(function()
+		if mower:GetAttribute("EngineOn") ~= true then
+			brakeWheels()
+			if mower:GetAttribute("BladeEngaged") == true then
+				mower:SetAttribute("BladeEngaged", false)
+			end
+			setCuttingFeedback(false)
+		end
 	end)
 
 	-- Remotes
@@ -139,6 +152,13 @@ function MowerServer.init(remotesFolder: Folder)
 
 		if action == "ToggleEngine" then
 			local cur = mower:GetAttribute("EngineOn") == true
+			if not cur then
+				local fuel = (mower:GetAttribute("Fuel") :: number?) or 0
+				if fuel <= 0 then
+					alertRemote:FireClient(player, "Bensin habis! Ambil jeriken di teras.")
+					return
+				end
+			end
 			applyEngineState(not cur)
 		elseif action == "ToggleBlades" then
 			if mower:GetAttribute("EngineOn") ~= true then

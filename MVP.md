@@ -26,10 +26,15 @@ Dokumen cakupan minimum (*Minimum Viable Product*) untuk menjaga pengembangan te
 
 ### Kandidat Pekerjaan (Prioritas Fleksibel Sesuai Temuan Playtest #3)
 - [ ] **Bugfix & Tuning Playtest #3:** Membereskan temuan bug atau *feel* berkendara/kamera dari pengujian rekan tim.
-- [ ] **Sistem Bensin & Jeriken Manual:** Konsumsi `Mower.Fuel` saat mesin menyala, indikator bensin di HUD/dashboard, serta interaksi mengangkat Jeriken dan menuang ke `FuelCap`.
-- [ ] **Alat Strimmer (Pemotong Jinjing):** Tool saat jalan kaki untuk memotong tepian sempit/sekitar rintangan.
+- [ ] **Sistem Bensin & Jeriken Manual:** Konsumsi `Mower.Fuel` saat mesin menyala dan tampilkan levelnya lewat gauge diegetic di mower. Pemain mengambil `FuelCan`, menuang ke `FuelCap`, dan mengisi ulang jeriken di `FuelRefillStation`. Jeriken dimulai dengan `CurrentFuel = 100` dari `MaxFuel = 100`.
+- [ ] **Alat Strimmer (Pemotong Jinjing):** Pemain mengambil `StrimmerPickup` untuk menggunakan `StrimmerTool` saat berjalan kaki, terutama untuk tepian sempit dan area di sekitar rintangan. Partikel trim hijau tersedia dalam keadaan nonaktif sebagai efek pemotongan.
 - [ ] **Feedback Trotoar & Audio Dasar:** Efek percikan api saat pisau menyala di atas `Sidewalk`, SFX mesin/starter/ASMR rumput, dan spatial audio 3D pada `RadioBox` (`[R]`).
 - [ ] **UI Struk Tagihan (*The Receipt*):** Ringkasan akhir misi (persentase bersih, status `GardenGnome` tertabrak/aman, komentar klien, tombol ulang).
+
+### Setup Adegan Sprint 1-1-2
+- `Workspace.Map_Prolog` menyediakan `FuelCan`, `FuelRefillStation`, dan `StrimmerPickup` di dekat tembok sesuai posisi pada [SCENE_MANIFEST.md](./SCENE_MANIFEST.md).
+- `Workspace.Mower` memiliki gauge bensin diegetic (`FuelGaugeBg` dan `FuelGaugeFill`) serta `FuelCap` yang dipindahkan ke lokasi baru.
+- Aset tool untuk diberikan saat gameplay disimpan di `ReplicatedStorage.StudioAssets` sebagai `FuelCanTool` dan `StrimmerTool`; tool dipisahkan dari model pickup/stasiun di adegan.
 
 ---
 

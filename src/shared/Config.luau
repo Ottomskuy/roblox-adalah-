@@ -70,12 +70,43 @@ local Config = {
 	MAX_STEER_ANGLE = 30, -- degrees (matches Steer_FL/FR Limits -30..30)
 	MIN_CUT_SPEED = 0.35,
 
+	-- Fuel & Jeriken (Sprint 1-1-2: S112-1)
+	FUEL_MAX = 100,
+	FUEL_DRAIN_IDLE = 0.6, -- per second
+	FUEL_DRAIN_MOVING = 1.6, -- per second
+	FUEL_DRAIN_BLADES_EXTRA = 0.8, -- per second
+	FUEL_POUR_RATE = 25, -- per second
+	FUEL_LOW_THRESHOLD = 20,
+
+	-- Strimmer / Pemotong Jinjing (Sprint 1-1-2: S112-2)
+	STRIMMER_RADIUS = 2.6, -- studs
+	STRIMMER_RANGE = 9, -- studs
+	STRIMMER_CUT_INTERVAL = 0.12, -- seconds
+
+	-- Studio Assets & Pickup names (matching SCENE_MANIFEST.md)
+	STUDIO_ASSETS_FOLDER = "StudioAssets",
+	FUEL_CAN_MODEL = "FuelCan",
+	FUEL_REFILL_STATION = "FuelRefillStation",
+	FUEL_CAN_TOOL = "FuelCanTool",
+	STRIMMER_PICKUP_MODEL = "StrimmerPickup",
+	STRIMMER_TOOL = "StrimmerTool",
+
 	-- Remote names (created by Server in ReplicatedStorage.Remotes)
 	REMOTES_FOLDER = "Remotes",
 	REMOTE_GRASS_DELTA = "GrassDelta",
 	REMOTE_GRASS_SNAPSHOT = "GrassSnapshot",
 	REMOTE_MOWER_ACTION = "MowerAction",
 	REMOTE_MOWER_ALERT = "MowerAlert",
+	REMOTE_STRIMMER_CUT = "StrimmerCut",
+	REMOTE_FUEL_ACTION = "FuelAction",
+	REMOTES = {
+		GRASS_DELTA = "GrassDelta",
+		GRASS_SNAPSHOT = "GrassSnapshot",
+		MOWER_ACTION = "MowerAction",
+		MOWER_ALERT = "MowerAlert",
+		STRIMMER_CUT = "StrimmerCut",
+		FUEL_ACTION = "FuelAction",
+	},
 }
 
 return table.freeze(Config)

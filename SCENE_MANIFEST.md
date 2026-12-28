@@ -115,3 +115,39 @@ Dokumen ini mencatat struktur eksak Instance, Constraint, `CollisionGroup`, ukur
   - Roda depan (`Wheel_FL`, `Wheel_FR`): `Friction = 0.3`.
   - Roda belakang (`Wheel_RL`, `Wheel_RR`): `Friction = 0.9`.
 - Diferensial roda belakang sudah aktif di `MowerController.luau`, sehingga mower meluncur mulus saat menabrak pagar miring.
+
+---
+
+## 8. Tambahan Sprint 1-1-2: Bensin & Strimmer (Target Setup)
+
+**Satuan posisi:** studs `(X, Y, Z)`. Entri di bawah mencatat konfigurasi target untuk penambahan Sprint 1-1-2.
+
+### `Workspace.Map_Prolog`
+
+| Instance | Tipe / posisi awal | Properti / Attribute |
+| :--- | :--- | :--- |
+| `FuelCan` | `Model`, posisi `Handle = (5, 2.8, -85.4)` | `PrimaryPart = Handle`; anchored dan dapat bertabrakan; `MaxFuel = 100`, `CurrentFuel = 100` |
+| `FuelRefillStation` | `Part` silinder (drum hijau), `(10, 1.2, -85.6)` | Anchored; dapat bertabrakan |
+| `StrimmerPickup` | `Model`, posisi bagian kepala/cutter `(-3.8, 1.15, -85.8)`, bersandar ke tembok | `PrimaryPart = Shaft`; anchored dan dapat bertabrakan |
+
+- Isi `FuelCan`: `Handle`, `Body`, `HandlePost_F`, `HandlePost_B`, `Nozzle`.
+- Isi `StrimmerPickup`: `Shaft`, `Handle`, `SideGrip`, `MotorBox`, `CutterHead`.
+
+### `Workspace.Mower`
+
+| Part | Posisi awal | Size | Properti |
+| :--- | :--- | :--- | :--- |
+| `FuelGaugeBg` | `(0.5, 4.68, -28.9)` | `(0.72, 0.34, 0.08)` | Weld ke `Chassis`; `Massless = true`; `CanCollide = false` |
+| `FuelGaugeFill` | `(0.5, 4.68, -28.84)` | `(0.62, 0.22, 0.04)` | Neon hijau; weld ke `Chassis`; `Massless = true`; `CanCollide = false`; `FullSizeX = 0.62` |
+| `FuelCap` | `(1.15, 4.65, -30.6)` | Tetap seperti sebelumnya | Dipindah pada sumbu X dari `0.8` ke `1.15` |
+
+### `ReplicatedStorage.StudioAssets`
+
+Folder berisi template tool gameplay berikut:
+
+| Tool | Isi | Properti / catatan |
+| :--- | :--- | :--- |
+| `FuelCanTool` | `Handle`, `Body`, `HandlePost_F`, `HandlePost_B`, `Nozzle` | Semua part `CanCollide = false`, `Massless = true`, dan di-weld ke `Handle` |
+| `StrimmerTool` | `Handle`, `Shaft`, `CutterHead`, `MotorBox`, `SideGrip` | Semua part `CanCollide = false`, `Massless = true`, dan di-weld ke `Handle`; batang miring 40° ke bawah-depan |
+
+- `StrimmerTool.CutterHead.TrimAttachment.TrimParticles`: partikel hijau, `Enabled = false`.

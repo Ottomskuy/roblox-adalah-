@@ -25,9 +25,20 @@ end
 local HUD = require(script.Parent:WaitForChild("HUD"))
 local GrassGridRenderer = require(script.Parent:WaitForChild("GrassGridRenderer"))
 local MowerController = require(script.Parent:WaitForChild("MowerController"))
+local StrimmerController = require(script.Parent:WaitForChild("StrimmerController"))
 
 HUD.init()
 GrassGridRenderer.init(remotesFolder)
 MowerController.init(remotesFolder)
+StrimmerController.init(remotesFolder)
 
-print("[One More Lawn] Client initialized (Sprint 1-1-1 Patch #2)")
+-- Bind Mower.Fuel attribute to minimalist HUD readout (keeps MowerController untouched for Git anti-conflict)
+local mower = workspace:WaitForChild(Config.MOWER_NAME) :: Model
+local function syncFuelHUD()
+	local fuel = (mower:GetAttribute("Fuel") :: number?) or Config.FUEL_MAX
+	HUD.setFuel(fuel, Config.FUEL_MAX)
+end
+mower:GetAttributeChangedSignal("Fuel"):Connect(syncFuelHUD)
+syncFuelHUD()
+
+print("[One More Lawn] Client initialized (Sprint 1-1-2: Fuel & Strimmer)")

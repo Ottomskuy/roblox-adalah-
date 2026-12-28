@@ -153,6 +153,66 @@ function GrassGridServer.cutArea(deckCFrame: CFrame, cutWidth: number, cutLength
 	return newlyCut
 end
 
+function GrassGridServer.cutCircle(worldPos: Vector3, radius: number, stripeDir: number): number
+	local localCenter = gridInfo.origin:PointToObjectSpace(worldPos)
+	local halfX = gridInfo.size.X * 0.5
+	local halfZ = gridInfo.size.Z * 0.5
+	local cellPad = gridInfo.cellSize * 0.4
+
+	local minCol = math.clamp(math.floor((localCenter.X - radius - cellPad + halfX) / gridInfo.cellSize), 0, gridInfo.cols - 1)
+	local maxCol = math.clamp(math.floor((localCenter.X + radius + cellPad + halfX) / gridInfo.cellSize), 0, gridInfo.cols - 1)
+	local minRow = math.clamp(math.floor((localCenter.Z - radius - cellPad + halfZ) / gridInfo.cellSize), 0, gridInfo.rows - 1)
+	local maxRow = math.clamp(math.floor((localCenter.Z + radius + cellPad + halfZ) / gridInfo.cellSize), 0, gridInfo.rows - 1)
+
+	local effectiveR = radius + cellPad * 0.5
+	local effectiveR2 = effectiveR * effectiveR
+	local newlyCut = 0
+
+	for row = minRow, maxRow do
+		for col = minCol, maxCol do
+			local idx = cellIndex(col, row)
+			local curState, curStripe = GrassGridCodec.readCell(gridBuf, idx)
+			if curState == Config.STATE_BLOCKED then
+				continue
+			end
+
+			local cx = -halfX + (col + 0.5) * gridInfo.cellSize
+			local cz = -halfZ + (row + 0.5) * gridInfo.cellSize
+			local dx = cx - localCenter.X
+			local dz = cz - localCenter.Z
+
+			if (dx * dx + dz * dz) <= effectiveR2 then
+				if curState ~= Config.STATE_CUT or curStripe ~= stripeDir then
+					if curState == Config.STATE_TALL then
+						cutCount += 1
+						newlyCut += 1
+					end
+					GrassGridCodec.writeCell(gridBuf, idx, Config.STATE_CUT, stripeDir)
+					table.insert(pendingDeltas, {
+						index = idx,
+						state = Config.STATE_CUT,
+						stripe = stripeDir,
+					})
+				end
+			end
+		end
+	end
+
+	if not targetReached and GrassGridServer.getCoverage() >= gridInfo.targetCoverage then
+		targetReached = true
+		lawnPart:SetAttribute("TargetReached", true)
+	end
+
+	return newlyCut
+end
+
+function GrassGridServer.getStripeForDirection(worldDir: Vector3): number
+	local localDir = gridInfo.origin:VectorToObjectSpace(worldDir)
+	return if math.abs(localDir.Z) >= math.abs(localDir.X)
+		then Config.STRIPE_A
+		else Config.STRIPE_B
+end
+
 local function filterNonCuttableCells(): number
 	local overlapParams = OverlapParams.new()
 	overlapParams.FilterType = Enum.RaycastFilterType.Exclude
