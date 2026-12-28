@@ -210,12 +210,13 @@ local function setupFuelCapPrompt()
 	end
 
 	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "FuelCapPrompt"
+	prompt.Name = "FuelPourPrompt"
 	prompt.ActionText = "Tahan untuk Tuang Bensin"
 	prompt.ObjectText = "Tangki Mower"
 	prompt.HoldDuration = 4.5
 	prompt.MaxActivationDistance = 8
 	prompt.RequiresLineOfSight = false
+	prompt.Enabled = true
 	prompt.Parent = fuelCap
 
 	prompt.PromptButtonHoldBegan:Connect(function(player: Player)

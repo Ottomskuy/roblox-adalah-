@@ -26,11 +26,13 @@ local HUD = require(script.Parent:WaitForChild("HUD"))
 local GrassGridRenderer = require(script.Parent:WaitForChild("GrassGridRenderer"))
 local MowerController = require(script.Parent:WaitForChild("MowerController"))
 local StrimmerController = require(script.Parent:WaitForChild("StrimmerController"))
+local FuelPromptController = require(script.Parent:WaitForChild("FuelPromptController"))
 
 HUD.init()
 GrassGridRenderer.init(remotesFolder)
 MowerController.init(remotesFolder)
 StrimmerController.init(remotesFolder)
+FuelPromptController.init()
 
 -- Bind Mower.Fuel attribute to minimalist HUD readout (keeps MowerController untouched for Git anti-conflict)
 local mower = workspace:WaitForChild(Config.MOWER_NAME) :: Model
