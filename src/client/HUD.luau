@@ -10,6 +10,8 @@ local Config = require(Shared:WaitForChild("Config"))
 local HUD = {}
 
 local screenGui: ScreenGui
+local statusPanel: Frame
+local hintLabel: TextLabel
 local crosshair: Frame
 local statusLabel: TextLabel
 local coverageLabel: TextLabel
@@ -82,23 +84,23 @@ function HUD.init()
 	promptStroke.Parent = promptLabel
 
 	-- Bottom-left minimalist status panel
-	local panel = Instance.new("Frame")
-	panel.Name = "StatusPanel"
-	panel.Size = UDim2.fromOffset(435, 114)
-	panel.Position = UDim2.new(0, 20, 1, -134)
-	panel.BackgroundColor3 = Color3.fromRGB(22, 24, 20)
-	panel.BackgroundTransparency = 0.25
-	panel.BorderSizePixel = 0
-	panel.Parent = screenGui
+	statusPanel = Instance.new("Frame")
+	statusPanel.Name = "StatusPanel"
+	statusPanel.Size = UDim2.fromOffset(435, 114)
+	statusPanel.Position = UDim2.new(0, 20, 1, -134)
+	statusPanel.BackgroundColor3 = Color3.fromRGB(22, 24, 20)
+	statusPanel.BackgroundTransparency = 0.25
+	statusPanel.BorderSizePixel = 0
+	statusPanel.Parent = screenGui
 
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0, 6)
-	corner.Parent = panel
+	corner.Parent = statusPanel
 
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = Color3.fromRGB(80, 90, 72)
 	stroke.Thickness = 1
-	stroke.Parent = panel
+	stroke.Parent = statusPanel
 
 	statusLabel = Instance.new("TextLabel")
 	statusLabel.Name = "Status"
@@ -110,7 +112,7 @@ function HUD.init()
 	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 	statusLabel.TextColor3 = Color3.fromRGB(235, 240, 228)
 	statusLabel.Text = "Engine: OFF  |  Blades: OFF"
-	statusLabel.Parent = panel
+	statusLabel.Parent = statusPanel
 
 	coverageLabel = Instance.new("TextLabel")
 	coverageLabel.Name = "Coverage"
@@ -122,7 +124,7 @@ function HUD.init()
 	coverageLabel.TextXAlignment = Enum.TextXAlignment.Left
 	coverageLabel.TextColor3 = Color3.fromRGB(162, 212, 118)
 	coverageLabel.Text = "Coverage: 0.0% / 95%"
-	coverageLabel.Parent = panel
+	coverageLabel.Parent = statusPanel
 
 	fuelLabel = Instance.new("TextLabel")
 	fuelLabel.Name = "Fuel"
@@ -134,9 +136,9 @@ function HUD.init()
 	fuelLabel.TextXAlignment = Enum.TextXAlignment.Left
 	fuelLabel.TextColor3 = Color3.fromRGB(220, 232, 206)
 	fuelLabel.Text = "Fuel: 100%"
-	fuelLabel.Parent = panel
+	fuelLabel.Parent = statusPanel
 
-	local hintLabel = Instance.new("TextLabel")
+	hintLabel = Instance.new("TextLabel")
 	hintLabel.Name = "Hint"
 	hintLabel.Size = UDim2.new(1, -20, 0, 20)
 	hintLabel.Position = UDim2.fromOffset(10, 84)
@@ -146,7 +148,7 @@ function HUD.init()
 	hintLabel.TextXAlignment = Enum.TextXAlignment.Left
 	hintLabel.TextColor3 = Color3.fromRGB(190, 198, 182)
 	hintLabel.Text = "Hold [E] Start | [F] Blades | [R] Radio | [V] Cam | [H] Scan"
-	hintLabel.Parent = panel
+	hintLabel.Parent = statusPanel
 
 	-- Hold-to-start progress bar (bottom-center, hidden when idle)
 	startBarBg = Instance.new("Frame")
@@ -247,6 +249,27 @@ function HUD.init()
 			fuelLabel.TextColor3 = Color3.fromRGB(240, 110, 70):Lerp(Color3.fromRGB(255, 210, 120), pulse)
 		end
 	end)
+end
+
+function HUD.setPreferredInput(pref: Enum.PreferredInput)
+	if not statusPanel or not hintLabel then
+		return
+	end
+	if pref == Enum.PreferredInput.Touch then
+		hintLabel.Visible = false
+		statusPanel.Size = UDim2.fromOffset(250, 86)
+		statusPanel.Position = UDim2.new(0, 16, 0, 64)
+	elseif pref == Enum.PreferredInput.Gamepad then
+		hintLabel.Visible = true
+		hintLabel.Text = "[X] Start | [RB] Blades | [D-Right] Radio | [Y] Cam | [D-Up] Scan"
+		statusPanel.Size = UDim2.fromOffset(455, 114)
+		statusPanel.Position = UDim2.new(0, 20, 1, -134)
+	else
+		hintLabel.Visible = true
+		hintLabel.Text = "Hold [E] Start | [F] Blades | [R] Radio | [V] Cam | [H] Scan"
+		statusPanel.Size = UDim2.fromOffset(435, 114)
+		statusPanel.Position = UDim2.new(0, 20, 1, -134)
+	end
 end
 
 function HUD.setFuel(fuel: number, maxFuel: number)

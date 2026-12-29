@@ -2,12 +2,12 @@
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local InputManager = require(script.Parent:WaitForChild("InputManager"))
 
 local StrimmerController = {}
 
@@ -93,6 +93,7 @@ end
 local function bindCharacter(char: Model)
 	clearCharConnections()
 	activeTool = nil
+	InputManager.setStrimmerEquipped(false)
 	stopTrimming()
 
 	local humanoid = char:WaitForChild("Humanoid") :: Humanoid
@@ -111,6 +112,7 @@ local function bindCharacter(char: Model)
 	local function checkTool(child: Instance)
 		if child:IsA("Tool") and child.Name == Config.STRIMMER_TOOL then
 			activeTool = child
+			InputManager.setStrimmerEquipped(true)
 		end
 	end
 
@@ -122,6 +124,7 @@ local function bindCharacter(char: Model)
 	table.insert(charConnections, char.ChildRemoved:Connect(function(child: Instance)
 		if child == activeTool then
 			activeTool = nil
+			InputManager.setStrimmerEquipped(false)
 			stopTrimming()
 		end
 	end))
@@ -142,22 +145,19 @@ function StrimmerController.init(remotesFolder: Folder)
 	end
 	player.CharacterAdded:Connect(bindCharacter)
 
-	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed or not activeTool or player:GetAttribute("SettingsOpen") == true then
+	-- Strimmer hold trigger routed through InputManager (PC MouseLeft, Gamepad R2, Mobile POTONG)
+	InputManager.onPressed("UseStrimmer", function()
+		if not activeTool or player:GetAttribute("SettingsOpen") == true then
 			return
 		end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			isTriggerHeld = true
-			lastSendTime = 0
-			setBuzzBound(true)
-			AudioController.setStrimmerActive(true)
-		end
+		isTriggerHeld = true
+		lastSendTime = 0
+		setBuzzBound(true)
+		AudioController.setStrimmerActive(true)
 	end)
 
-	UserInputService.InputEnded:Connect(function(input: InputObject)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			stopTrimming()
-		end
+	InputManager.onReleased("UseStrimmer", function()
+		stopTrimming()
 	end)
 
 	RunService.Heartbeat:Connect(function()

@@ -2,12 +2,12 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AssetService = game:GetService("AssetService")
-local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local GrassGridCodec = require(Shared:WaitForChild("GrassGridCodec"))
 local HUD = require(script.Parent:WaitForChild("HUD"))
+local InputManager = require(script.Parent:WaitForChild("InputManager"))
 
 local GrassGridRenderer = {}
 
@@ -260,15 +260,8 @@ function GrassGridRenderer.init(remotesFolder: Folder)
 		HUD.setCoverage(coverage, gridInfo.targetCoverage, targetReached)
 	end)
 
-	-- "Kacamata Baca Pak Tua" shortcut [H]
-	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed then
-			return
-		end
-		if input.KeyCode == Config.KEY_SCAN_REMAINING then
-			triggerUncutScan()
-		end
-	end)
+	-- "Kacamata Baca Pak Tua" via InputManager (Keyboard [H], Gamepad D-Up, Mobile SCAN)
+	InputManager.onPressed("ScanRemaining", triggerUncutScan)
 end
 
 return GrassGridRenderer

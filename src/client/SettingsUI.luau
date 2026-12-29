@@ -10,7 +10,8 @@ local Config = require(Shared:WaitForChild("Config"))
 local SettingsUI = {}
 
 export type Callbacks = {
-	onOpen: () -> (),
+	onTopButtonClick: () -> (),
+	onTouchClose: () -> (),
 	onToggleScreenShake: () -> (),
 	onToggleStreamerMode: () -> (),
 	onChangeFOV: (newFov: number) -> (),
@@ -38,6 +39,8 @@ local fovValueLabel: TextLabel
 local sliderTrack: TextButton
 local sliderFill: Frame
 local sliderKnob: Frame
+local closeHint: TextLabel
+local touchCloseBtn: TextButton
 
 local draggingSlider = false
 local activeCallbacks: Callbacks? = nil
@@ -201,7 +204,7 @@ function SettingsUI.init(callbacks: Callbacks)
 
 	openButton.MouseButton1Click:Connect(function()
 		if activeCallbacks then
-			activeCallbacks.onOpen()
+			activeCallbacks.onTopButtonClick()
 		end
 	end)
 
@@ -432,7 +435,7 @@ function SettingsUI.init(callbacks: Callbacks)
 		end
 	end)
 
-	local closeHint = Instance.new("TextLabel")
+	closeHint = Instance.new("TextLabel")
 	closeHint.AnchorPoint = Vector2.new(1, 0)
 	closeHint.Size = UDim2.fromOffset(200, 30)
 	closeHint.Position = UDim2.new(1, -16, 0, 252)
@@ -443,6 +446,55 @@ function SettingsUI.init(callbacks: Callbacks)
 	closeHint.TextColor3 = COLOR_TEXT
 	closeHint.Text = "Tekan [M] untuk menutup"
 	closeHint.Parent = modalFrame
+
+	-- Touch / Gamepad only close button (hidden on PC KeyboardAndMouse to preserve S12-4 [M]-only close)
+	touchCloseBtn = Instance.new("TextButton")
+	touchCloseBtn.Name = "TouchCloseButton"
+	touchCloseBtn.AnchorPoint = Vector2.new(1, 0)
+	touchCloseBtn.Size = UDim2.fromOffset(96, 30)
+	touchCloseBtn.Position = UDim2.new(1, -16, 0, 252)
+	touchCloseBtn.BackgroundColor3 = COLOR_ON_BG
+	touchCloseBtn.BorderSizePixel = 0
+	touchCloseBtn.Font = Enum.Font.RobotoMono
+	touchCloseBtn.TextSize = 13
+	touchCloseBtn.TextColor3 = COLOR_ON_TEXT
+	touchCloseBtn.Text = "Tutup"
+	touchCloseBtn.Visible = false
+	touchCloseBtn.Parent = modalFrame
+
+	local tcCorner = Instance.new("UICorner")
+	tcCorner.CornerRadius = UDim.new(0, 4)
+	tcCorner.Parent = touchCloseBtn
+
+	local tcStroke = Instance.new("UIStroke")
+	tcStroke.Color = COLOR_STROKE
+	tcStroke.Thickness = 1
+	tcStroke.Parent = touchCloseBtn
+
+	touchCloseBtn.MouseButton1Click:Connect(function()
+		if activeCallbacks then
+			activeCallbacks.onTouchClose()
+		end
+	end)
+end
+
+function SettingsUI.setPreferredInput(pref: Enum.PreferredInput)
+	local isNonKeyboard = (pref == Enum.PreferredInput.Touch or pref == Enum.PreferredInput.Gamepad)
+	if closeHint then
+		closeHint.Visible = not isNonKeyboard
+	end
+	if touchCloseBtn then
+		touchCloseBtn.Visible = isNonKeyboard
+	end
+	if openButton then
+		if pref == Enum.PreferredInput.Touch then
+			openButton.Text = "Settings"
+		elseif pref == Enum.PreferredInput.Gamepad then
+			openButton.Text = "[D-Down] Menu"
+		else
+			openButton.Text = "[M] Settings"
+		end
+	end
 end
 
 function SettingsUI.setOpen(open: boolean)

@@ -8,11 +8,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local InputManager = require(script.Parent:WaitForChild("InputManager"))
 local SettingsUI = require(script.Parent:WaitForChild("SettingsUI"))
 
 local SettingsController = {}
 
-local KEY_SETTINGS = Enum.KeyCode.M
 local CURSOR_BIND_NAME = "SettingsCursorUnlock"
 
 local player = Players.LocalPlayer
@@ -60,8 +60,6 @@ local function setCursorUnlockBound(bind: boolean)
 	end
 	cursorBound = bind
 	if bind then
-		-- Runs after Roblox's CameraModule (Camera) and MowerController (Camera + 1)
-		-- so First-Person on foot or seated never re-locks the cursor while Settings is open.
 		RunService:BindToRenderStep(CURSOR_BIND_NAME, Enum.RenderPriority.Last.Value, function()
 			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 			UserInputService.MouseIconEnabled = true
@@ -82,7 +80,6 @@ local function setOpen(open: boolean)
 end
 
 function SettingsController.init()
-	-- Initialize default attributes on LocalPlayer
 	if player:GetAttribute("Setting_ScreenShake") == nil then
 		player:SetAttribute("Setting_ScreenShake", true)
 	end
@@ -95,9 +92,20 @@ function SettingsController.init()
 	player:SetAttribute("SettingsOpen", false)
 
 	SettingsUI.init({
-		onOpen = function()
-			if not isOpen() then
+		-- On PC KeyboardAndMouse, top-right button ONLY opens (closing is strictly via [M] key per S12-4).
+		-- On Touch/Gamepad, top-right button also toggles close so players without a keyboard are never trapped.
+		onTopButtonClick = function()
+			local pref = InputManager.getPreferredInput()
+			if pref == Enum.PreferredInput.Touch or pref == Enum.PreferredInput.Gamepad then
+				setOpen(not isOpen())
+			elseif not isOpen() then
 				setOpen(true)
+			end
+		end,
+		onTouchClose = function()
+			local pref = InputManager.getPreferredInput()
+			if pref == Enum.PreferredInput.Touch or pref == Enum.PreferredInput.Gamepad then
+				setOpen(false)
 			end
 		end,
 		onToggleScreenShake = function()
@@ -121,19 +129,19 @@ function SettingsController.init()
 	player:GetAttributeChangedSignal("Setting_StreamerMode"):Connect(syncUIAndEffects)
 	player:GetAttributeChangedSignal("Setting_FOV"):Connect(syncUIAndEffects)
 
-	-- Keyboard shortcut [M] (ignored while typing in chat / TextBox)
-	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed then
-			return
-		end
-		if input.KeyCode == KEY_SETTINGS then
-			setOpen(not isOpen())
-		end
+	-- ToggleSettings routed via InputManager ([M] on PC, DPadDown on Gamepad)
+	InputManager.onPressed("ToggleSettings", function()
+		setOpen(not isOpen())
+	end)
+
+	SettingsUI.setPreferredInput(InputManager.getPreferredInput())
+	InputManager.onPreferredInputChanged(function(pref: Enum.PreferredInput)
+		SettingsUI.setPreferredInput(pref)
 	end)
 
 	syncUIAndEffects()
 	setOpen(false)
-	print("[SettingsController] Initialized (S12-4 / FR-09)")
+	print("[SettingsController] Initialized (S12-4 / FR-09 + IAS)")
 end
 
 return SettingsController

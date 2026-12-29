@@ -10,6 +10,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
 local HUD = require(script.Parent:WaitForChild("HUD"))
+local InputManager = require(script.Parent:WaitForChild("InputManager"))
 local ReceiptUI = require(script.Parent:WaitForChild("ReceiptUI"))
 
 local MowerController = {}
@@ -211,6 +212,10 @@ local function isSettingsOpen(): boolean
 	return player:GetAttribute("SettingsOpen") == true
 end
 
+local function isTouchMode(): boolean
+	return InputManager.getPreferredInput() == Enum.PreferredInput.Touch
+end
+
 local function updateMowerCamera(dt: number)
 	if not isSeated or not isFirstPerson or not activeMower or not firstPersonCamRef or not driveSeat then
 		return
@@ -218,7 +223,7 @@ local function updateMowerCamera(dt: number)
 
 	camera.FieldOfView = getTargetFOV()
 	local menuOpen = ReceiptUI.isOpen() or isSettingsOpen()
-	if menuOpen then
+	if menuOpen or isTouchMode() then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 	else
@@ -294,7 +299,7 @@ local function applyCameraState()
 		vibAmpCurrent = 0
 		camera.CameraType = Enum.CameraType.Scriptable
 		camera.FieldOfView = getTargetFOV()
-		if isSettingsOpen() or ReceiptUI.isOpen() then
+		if isSettingsOpen() or ReceiptUI.isOpen() or isTouchMode() then
 			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 			UserInputService.MouseIconEnabled = true
 		else
@@ -343,6 +348,7 @@ local function unbindActiveMower()
 	disconnectList(mowerConnections)
 	AudioController.stopStarterCrank(activeMower)
 	AudioController.setActiveMower(nil)
+	InputManager.setDriving(false)
 
 	activeMower = nil
 	chassis = nil
@@ -404,6 +410,7 @@ local function bindActiveMower(model: Model, seat: VehicleSeat)
 	AudioController.setActiveMower(model)
 	isSeated = true
 	isFirstPerson = true
+	InputManager.setDriving(true)
 
 	table.insert(mowerConnections, model:GetAttributeChangedSignal("EngineOn"):Connect(function()
 		updateHUDStatus()
@@ -495,7 +502,8 @@ function MowerController.init(remotesFolder: Folder)
 		end
 	end)
 
-	-- Clamped mouse Free-Look while seated in First-Person (frozen while Settings/Receipt open)
+	-- Clamped Free-Look while seated in First-Person:
+	-- Mouse movement on PC; smooth touch-drag on free screen area for Touch devices.
 	UserInputService.InputChanged:Connect(function(input: InputObject, gameProcessed: boolean)
 		if gameProcessed or not isSeated or not isFirstPerson or isSettingsOpen() or ReceiptUI.isOpen() then
 			return
@@ -511,44 +519,60 @@ function MowerController.init(remotesFolder: Folder)
 				Config.CAMERA_PITCH_MIN,
 				Config.CAMERA_PITCH_MAX
 			)
+		elseif input.UserInputType == Enum.UserInputType.Touch then
+			local touchSens = Config.CAMERA_MOUSE_SENSITIVITY * 1.35
+			lookYawDeg = math.clamp(
+				lookYawDeg - input.Delta.X * touchSens,
+				-Config.CAMERA_YAW_LIMIT,
+				Config.CAMERA_YAW_LIMIT
+			)
+			lookPitchDeg = math.clamp(
+				lookPitchDeg - input.Delta.Y * touchSens,
+				Config.CAMERA_PITCH_MIN,
+				Config.CAMERA_PITCH_MAX
+			)
 		end
 	end)
 
-	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed then
+	-- All discrete & hold actions routed through centralized InputManager (PC / Gamepad / Mobile)
+	InputManager.onPressed("ToggleCamera", function()
+		if isSettingsOpen() then
 			return
 		end
-
-		if input.KeyCode == Config.KEY_TOGGLE_CAMERA then
-			isFirstPerson = not isFirstPerson
-			applyCameraState()
-			return
-		end
-
-		if not isSeated or not activeMower then
-			return
-		end
-
-		if input.KeyCode == Config.KEY_START_ENGINE then
-			holdingStart = true
-			holdElapsed = 0
-			holdTriggered = false
-			AudioController.playStarterCrank(activeMower)
-		elseif input.KeyCode == Config.KEY_TOGGLE_BLADES then
-			actionRemote:FireServer("ToggleBlades")
-		elseif input.KeyCode == Config.KEY_RADIO then
-			actionRemote:FireServer("ToggleRadio")
-		end
+		isFirstPerson = not isFirstPerson
+		applyCameraState()
 	end)
 
-	UserInputService.InputEnded:Connect(function(input: InputObject)
-		if input.KeyCode == Config.KEY_START_ENGINE then
-			holdingStart = false
-			holdElapsed = 0
-			holdTriggered = false
-			HUD.setStartProgress(nil)
-			AudioController.stopStarterCrank(activeMower)
+	InputManager.onPressed("IgnitionHold", function()
+		if not isSeated or not activeMower or isSettingsOpen() then
+			return
 		end
+		holdingStart = true
+		holdElapsed = 0
+		holdTriggered = false
+		AudioController.playStarterCrank(activeMower)
+	end)
+
+	InputManager.onReleased("IgnitionHold", function()
+		holdingStart = false
+		holdElapsed = 0
+		holdTriggered = false
+		HUD.setStartProgress(nil)
+		AudioController.stopStarterCrank(activeMower)
+	end)
+
+	InputManager.onPressed("ToggleBlades", function()
+		if not isSeated or not activeMower or isSettingsOpen() then
+			return
+		end
+		actionRemote:FireServer("ToggleBlades")
+	end)
+
+	InputManager.onPressed("ToggleRadio", function()
+		if not isSeated or not activeMower or isSettingsOpen() then
+			return
+		end
+		actionRemote:FireServer("ToggleRadio")
 	end)
 
 	-- Hold-to-start timer & HingeConstraint physics driving with rear-wheel differential
