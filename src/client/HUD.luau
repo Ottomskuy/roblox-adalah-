@@ -25,6 +25,55 @@ local startBarFill: Frame
 local alertHideToken = 0
 local isFuelLow = false
 local isFuelEmpty = false
+local isDriving = false
+local isStrimmerEquipped = false
+local currentPref: Enum.PreferredInput = Enum.PreferredInput.KeyboardAndMouse
+
+local function refreshContextualHUD()
+	if not statusPanel or not statusLabel or not coverageLabel or not fuelLabel or not hintLabel then
+		return
+	end
+
+	statusLabel.Visible = isDriving
+	fuelLabel.Visible = isDriving
+	coverageLabel.Visible = true
+
+	if currentPref == Enum.PreferredInput.Touch then
+		hintLabel.Visible = false
+		statusPanel.AnchorPoint = Vector2.new(0, 0)
+		statusPanel.Position = UDim2.new(0, 16, 0, 64)
+		statusPanel.Size = UDim2.fromOffset(250, 0)
+		return
+	end
+
+	hintLabel.Visible = true
+	statusPanel.AnchorPoint = Vector2.new(0, 1)
+	statusPanel.Position = UDim2.new(0, 20, 1, -20)
+
+	if currentPref == Enum.PreferredInput.Gamepad then
+		if isDriving then
+			hintLabel.Text = "[X] Start | [RB] Blades | [D-Right] Radio | [Y] Cam | [D-Up] Scan"
+			statusPanel.Size = UDim2.fromOffset(465, 0)
+		elseif isStrimmerEquipped then
+			hintLabel.Text = "Hold [R2] Trim | [Y] Cam | [D-Up] Scan"
+			statusPanel.Size = UDim2.fromOffset(310, 0)
+		else
+			hintLabel.Text = "[Y] Cam | [D-Up] Scan"
+			statusPanel.Size = UDim2.fromOffset(230, 0)
+		end
+	else
+		if isDriving then
+			hintLabel.Text = "Hold [E] Start | [F] Blades | [R] Radio | [V] Cam | [H] Scan"
+			statusPanel.Size = UDim2.fromOffset(445, 0)
+		elseif isStrimmerEquipped then
+			hintLabel.Text = "Hold [LMB] Trim | [V] Cam | [H] Scan"
+			statusPanel.Size = UDim2.fromOffset(300, 0)
+		else
+			hintLabel.Text = "[V] Cam | [H] Scan"
+			statusPanel.Size = UDim2.fromOffset(220, 0)
+		end
+	end
+end
 
 function HUD.init()
 	local player = Players.LocalPlayer
@@ -83,11 +132,13 @@ function HUD.init()
 	promptStroke.Thickness = 1
 	promptStroke.Parent = promptLabel
 
-	-- Bottom-left minimalist status panel
+	-- Bottom-left contextual status panel (auto-resizes cleanly via UIListLayout + AutomaticSize.Y)
 	statusPanel = Instance.new("Frame")
 	statusPanel.Name = "StatusPanel"
-	statusPanel.Size = UDim2.fromOffset(435, 114)
-	statusPanel.Position = UDim2.new(0, 20, 1, -134)
+	statusPanel.AnchorPoint = Vector2.new(0, 1)
+	statusPanel.Size = UDim2.fromOffset(220, 0)
+	statusPanel.AutomaticSize = Enum.AutomaticSize.Y
+	statusPanel.Position = UDim2.new(0, 20, 1, -20)
 	statusPanel.BackgroundColor3 = Color3.fromRGB(22, 24, 20)
 	statusPanel.BackgroundTransparency = 0.25
 	statusPanel.BorderSizePixel = 0
@@ -102,22 +153,36 @@ function HUD.init()
 	stroke.Thickness = 1
 	stroke.Parent = statusPanel
 
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 8)
+	padding.PaddingBottom = UDim.new(0, 8)
+	padding.PaddingLeft = UDim.new(0, 10)
+	padding.PaddingRight = UDim.new(0, 10)
+	padding.Parent = statusPanel
+
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.FillDirection = Enum.FillDirection.Vertical
+	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	listLayout.Padding = UDim.new(0, 4)
+	listLayout.Parent = statusPanel
+
 	statusLabel = Instance.new("TextLabel")
 	statusLabel.Name = "Status"
-	statusLabel.Size = UDim2.new(1, -20, 0, 24)
-	statusLabel.Position = UDim2.fromOffset(10, 8)
+	statusLabel.LayoutOrder = 1
+	statusLabel.Size = UDim2.new(1, 0, 0, 22)
 	statusLabel.BackgroundTransparency = 1
 	statusLabel.Font = Enum.Font.RobotoMono
 	statusLabel.TextSize = 15
 	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 	statusLabel.TextColor3 = Color3.fromRGB(235, 240, 228)
 	statusLabel.Text = "Engine: OFF  |  Blades: OFF"
+	statusLabel.Visible = false
 	statusLabel.Parent = statusPanel
 
 	coverageLabel = Instance.new("TextLabel")
 	coverageLabel.Name = "Coverage"
-	coverageLabel.Size = UDim2.new(1, -20, 0, 22)
-	coverageLabel.Position = UDim2.fromOffset(10, 34)
+	coverageLabel.LayoutOrder = 2
+	coverageLabel.Size = UDim2.new(1, 0, 0, 20)
 	coverageLabel.BackgroundTransparency = 1
 	coverageLabel.Font = Enum.Font.RobotoMono
 	coverageLabel.TextSize = 14
@@ -128,26 +193,27 @@ function HUD.init()
 
 	fuelLabel = Instance.new("TextLabel")
 	fuelLabel.Name = "Fuel"
-	fuelLabel.Size = UDim2.new(1, -20, 0, 20)
-	fuelLabel.Position = UDim2.fromOffset(10, 58)
+	fuelLabel.LayoutOrder = 3
+	fuelLabel.Size = UDim2.new(1, 0, 0, 20)
 	fuelLabel.BackgroundTransparency = 1
 	fuelLabel.Font = Enum.Font.RobotoMono
 	fuelLabel.TextSize = 14
 	fuelLabel.TextXAlignment = Enum.TextXAlignment.Left
 	fuelLabel.TextColor3 = Color3.fromRGB(220, 232, 206)
 	fuelLabel.Text = "Fuel: 100%"
+	fuelLabel.Visible = false
 	fuelLabel.Parent = statusPanel
 
 	hintLabel = Instance.new("TextLabel")
 	hintLabel.Name = "Hint"
-	hintLabel.Size = UDim2.new(1, -20, 0, 20)
-	hintLabel.Position = UDim2.fromOffset(10, 84)
+	hintLabel.LayoutOrder = 4
+	hintLabel.Size = UDim2.new(1, 0, 0, 18)
 	hintLabel.BackgroundTransparency = 1
 	hintLabel.Font = Enum.Font.RobotoMono
 	hintLabel.TextSize = 12
 	hintLabel.TextXAlignment = Enum.TextXAlignment.Left
 	hintLabel.TextColor3 = Color3.fromRGB(190, 198, 182)
-	hintLabel.Text = "Hold [E] Start | [F] Blades | [R] Radio | [V] Cam | [H] Scan"
+	hintLabel.Text = "[V] Cam | [H] Scan"
 	hintLabel.Parent = statusPanel
 
 	-- Hold-to-start progress bar (bottom-center, hidden when idle)
@@ -249,27 +315,29 @@ function HUD.init()
 			fuelLabel.TextColor3 = Color3.fromRGB(240, 110, 70):Lerp(Color3.fromRGB(255, 210, 120), pulse)
 		end
 	end)
+
+	refreshContextualHUD()
 end
 
 function HUD.setPreferredInput(pref: Enum.PreferredInput)
-	if not statusPanel or not hintLabel then
+	currentPref = pref
+	refreshContextualHUD()
+end
+
+function HUD.setDrivingState(driving: boolean)
+	if isDriving == driving then
 		return
 	end
-	if pref == Enum.PreferredInput.Touch then
-		hintLabel.Visible = false
-		statusPanel.Size = UDim2.fromOffset(250, 86)
-		statusPanel.Position = UDim2.new(0, 16, 0, 64)
-	elseif pref == Enum.PreferredInput.Gamepad then
-		hintLabel.Visible = true
-		hintLabel.Text = "[X] Start | [RB] Blades | [D-Right] Radio | [Y] Cam | [D-Up] Scan"
-		statusPanel.Size = UDim2.fromOffset(455, 114)
-		statusPanel.Position = UDim2.new(0, 20, 1, -134)
-	else
-		hintLabel.Visible = true
-		hintLabel.Text = "Hold [E] Start | [F] Blades | [R] Radio | [V] Cam | [H] Scan"
-		statusPanel.Size = UDim2.fromOffset(435, 114)
-		statusPanel.Position = UDim2.new(0, 20, 1, -134)
+	isDriving = driving
+	refreshContextualHUD()
+end
+
+function HUD.setStrimmerEquipped(equipped: boolean)
+	if isStrimmerEquipped == equipped then
+		return
 	end
+	isStrimmerEquipped = equipped
+	refreshContextualHUD()
 end
 
 function HUD.setFuel(fuel: number, maxFuel: number)

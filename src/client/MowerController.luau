@@ -349,6 +349,7 @@ local function unbindActiveMower()
 	AudioController.stopStarterCrank(activeMower)
 	AudioController.setActiveMower(nil)
 	InputManager.setDriving(false)
+	HUD.setDrivingState(false)
 
 	activeMower = nil
 	chassis = nil
@@ -411,6 +412,7 @@ local function bindActiveMower(model: Model, seat: VehicleSeat)
 	isSeated = true
 	isFirstPerson = true
 	InputManager.setDriving(true)
+	HUD.setDrivingState(true)
 
 	table.insert(mowerConnections, model:GetAttributeChangedSignal("EngineOn"):Connect(function()
 		updateHUDStatus()

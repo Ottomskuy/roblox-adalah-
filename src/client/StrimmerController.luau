@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local HUD = require(script.Parent:WaitForChild("HUD"))
 local InputManager = require(script.Parent:WaitForChild("InputManager"))
 
 local StrimmerController = {}
@@ -94,6 +95,7 @@ local function bindCharacter(char: Model)
 	clearCharConnections()
 	activeTool = nil
 	InputManager.setStrimmerEquipped(false)
+	HUD.setStrimmerEquipped(false)
 	stopTrimming()
 
 	local humanoid = char:WaitForChild("Humanoid") :: Humanoid
@@ -113,6 +115,7 @@ local function bindCharacter(char: Model)
 		if child:IsA("Tool") and child.Name == Config.STRIMMER_TOOL then
 			activeTool = child
 			InputManager.setStrimmerEquipped(true)
+			HUD.setStrimmerEquipped(true)
 		end
 	end
 
@@ -125,6 +128,7 @@ local function bindCharacter(char: Model)
 		if child == activeTool then
 			activeTool = nil
 			InputManager.setStrimmerEquipped(false)
+			HUD.setStrimmerEquipped(false)
 			stopTrimming()
 		end
 	end))
