@@ -8,10 +8,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local SettingsStore = require(Shared:WaitForChild("SettingsStore"))
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local CoffeeController = require(script.Parent:WaitForChild("CoffeeController"))
 local HUD = require(script.Parent:WaitForChild("HUD"))
-local InputManager = require(script.Parent:WaitForChild("InputManager"))
+local LobbyUI = require(script.Parent:WaitForChild("LobbyUI"))
 local ReceiptUI = require(script.Parent:WaitForChild("ReceiptUI"))
+local SettingsUI = require(script.Parent:WaitForChild("SettingsUI"))
 
 local MowerController = {}
 
@@ -20,12 +23,10 @@ local DEFAULT_MAX_ZOOM = 24
 local THIRD_PERSON_ZOOM = 12
 
 local player = Players.LocalPlayer
-local camera = workspace.CurrentCamera
 
--- Active mower binding (nil when on foot or seated on non-mower)
+-- Active mower references (bound dynamically when seated in any tagged "Mower" in Workspace)
 local activeMower: Model? = nil
-local chassis: BasePart? = nil
-local driveSeat: VehicleSeat? = nil
+local activeSeat: VehicleSeat? = nil
 local hingeRL: HingeConstraint? = nil
 local hingeRR: HingeConstraint? = nil
 local steerFL: HingeConstraint? = nil
@@ -35,10 +36,9 @@ local ignitionKey: BasePart? = nil
 local bladeLever: BasePart? = nil
 local radioBox: BasePart? = nil
 local fuelCap: BasePart? = nil
-local dashboardRayParams: RaycastParams
-
-local mowerConnections: { RBXScriptConnection } = {}
-local charConnections: { RBXScriptConnection } = {}
+local dashboardRayParams: RaycastParams = RaycastParams.new()
+local activeMowerConns: { RBXScriptConnection } = {}
+local charConns: { RBXScriptConnection } = {}
 
 local actionRemote: RemoteEvent
 local alertRemote: RemoteEvent
@@ -59,18 +59,8 @@ local apexYawDeg = 0
 local vibAmpCurrent = 0
 local vibTime = 0
 
-local function findTaggedMowerAncestor(inst: Instance?): Model?
-	if not inst or not inst:IsDescendantOf(workspace) then
-		return nil
-	end
-	local cur: Instance? = inst
-	while cur and cur ~= workspace do
-		if cur:IsA("Model") and CollectionService:HasTag(cur, Config.MOWER_TAG) and cur:IsDescendantOf(workspace) then
-			return cur
-		end
-		cur = cur.Parent
-	end
-	return nil
+local function isAnyModalOpen(): boolean
+	return ReceiptUI.isOpen() or SettingsUI.isOpen() or LobbyUI.isOpen()
 end
 
 local function moveTowards(current: number, target: number, maxDelta: number): number
@@ -96,23 +86,23 @@ local function resetDriveConstraints()
 	end
 end
 
-local function disconnectList(list: { RBXScriptConnection })
-	for i = 1, #list do
-		list[i]:Disconnect()
+local function clearActiveMowerConns()
+	for i = 1, #activeMowerConns do
+		activeMowerConns[i]:Disconnect()
 	end
-	table.clear(list)
+	table.clear(activeMowerConns)
 end
 
 local function updateHUDStatus()
-	if activeMower then
-		local engineOn = activeMower:GetAttribute("EngineOn") == true
-		local bladesOn = activeMower:GetAttribute("BladeEngaged") == true
-		local fuel = (activeMower:GetAttribute("Fuel") :: number?) or Config.FUEL_MAX
-		HUD.setMowerStatus(engineOn, bladesOn)
-		HUD.setFuel(fuel, Config.FUEL_MAX)
-	else
-		HUD.setMowerStatus(false, false)
+	local m = activeMower
+	if not m then
+		return
 	end
+	local engineOn = m:GetAttribute("EngineOn") == true
+	local bladesOn = m:GetAttribute("BladeEngaged") == true
+	HUD.setMowerStatus(engineOn, bladesOn)
+	local fuel = (m:GetAttribute("Fuel") :: number?) or Config.FUEL_MAX
+	HUD.setFuel(fuel, Config.FUEL_MAX)
 end
 
 local function updateFtueHint()
@@ -120,15 +110,14 @@ local function updateFtueHint()
 		HUD.setFtueHint(nil)
 		return
 	end
-	if not isSeated or not activeMower then
-		HUD.setFtueHint("Langkah 1: Dekati Mower dan duduk di kursi pengemudi")
-		return
-	end
-	local engineOn = activeMower:GetAttribute("EngineOn") == true
-	local bladesOn = activeMower:GetAttribute("BladeEngaged") == true
+	local m = activeMower
+	local engineOn = if m then m:GetAttribute("EngineOn") == true else false
+	local bladesOn = if m then m:GetAttribute("BladeEngaged") == true else false
 	if engineOn and bladesOn then
 		ftueCompleted = true
 		HUD.setFtueHint(nil)
+	elseif not isSeated or not m then
+		HUD.setFtueHint("Langkah 1: Dekati Mower dan duduk di kursi pengemudi")
 	elseif not engineOn then
 		HUD.setFtueHint("Langkah 2: Tahan [E] selama 1.5 detik untuk menyalakan mesin")
 	else
@@ -169,14 +158,9 @@ local function snapClassicZoom(targetDist: number)
 	end)
 end
 
-local function updateDashboardRaycast()
-	if not activeMower then
-		HUD.setInteractPrompt(nil)
-		return
-	end
-
-	local origin = camera.CFrame.Position
-	local direction = camera.CFrame.LookVector * Config.DASHBOARD_RAYCAST_DISTANCE
+local function updateDashboardRaycast(cam: Camera)
+	local origin = cam.CFrame.Position
+	local direction = cam.CFrame.LookVector * Config.DASHBOARD_RAYCAST_DISTANCE
 	local result = workspace:Raycast(origin, direction, dashboardRayParams)
 
 	if not result then
@@ -198,32 +182,16 @@ local function updateDashboardRaycast()
 	end
 end
 
-local function getTargetFOV(): number
-	local v = player:GetAttribute("Setting_FOV")
-	local fov = if typeof(v) == "number" then v else Config.CAMERA_FOV_DEFAULT
-	return math.clamp(fov, Config.CAMERA_FOV_MIN, Config.CAMERA_FOV_MAX)
-end
-
-local function isScreenShakeEnabled(): boolean
-	return player:GetAttribute("Setting_ScreenShake") ~= false
-end
-
-local function isSettingsOpen(): boolean
-	return player:GetAttribute("SettingsOpen") == true
-end
-
-local function isTouchMode(): boolean
-	return InputManager.getPreferredInput() == Enum.PreferredInput.Touch
-end
-
 local function updateMowerCamera(dt: number)
-	if not isSeated or not isFirstPerson or not activeMower or not firstPersonCamRef or not driveSeat then
+	local cam = workspace.CurrentCamera
+	local m = activeMower
+	local seat = activeSeat
+	if not cam or not isSeated or not isFirstPerson or not firstPersonCamRef or not m or not seat then
 		return
 	end
 
-	camera.FieldOfView = getTargetFOV()
-	local menuOpen = ReceiptUI.isOpen() or isSettingsOpen()
-	if menuOpen or isTouchMode() then
+	cam.FieldOfView = SettingsStore.getFov()
+	if isAnyModalOpen() then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 	else
@@ -231,23 +199,23 @@ local function updateMowerCamera(dt: number)
 		UserInputService.MouseIconEnabled = false
 	end
 
-	-- 1. Horizon Lock (~80%)
+	-- 1. Horizon Lock (~80%): keep full yaw of FirstPersonCamRef, attenuate chassis pitch & roll to 20%
 	local refCF = firstPersonCamRef.CFrame
 	local rx, ry, rz = refCF:ToEulerAnglesYXZ()
 	local tiltScale = 1 - Config.HORIZON_LOCK_FACTOR
 	local baseCF = CFrame.new(refCF.Position) * CFrame.fromEulerAnglesYXZ(rx * tiltScale, ry, rz * tiltScale)
 
-	-- 2. Look-to-Apex
-	local engineOn = activeMower:GetAttribute("EngineOn") == true
-	local steerInput = if engineOn then driveSeat.SteerFloat else 0
+	-- 2. Smooth Look-to-Apex following steering input
+	local engineOn = m:GetAttribute("EngineOn") == true
+	local steerInput = if engineOn then seat.SteerFloat else 0
 	local targetApex = -steerInput * Config.LOOK_TO_APEX_MAX_DEG
 	local smoothAlpha = 1 - math.exp(-Config.LOOK_TO_APEX_SMOOTH * dt)
 	apexYawDeg += (targetApex - apexYawDeg) * smoothAlpha
 
-	-- 3. Engine vibration (respects Config flag + player Setting_ScreenShake)
+	-- 3. Subtle spring-damped engine vibration + caffeine shake (respects SettingsStore)
 	local vibOffset = Vector3.zero
-	if Config.ENABLE_ENGINE_VIBRATION and isScreenShakeEnabled() then
-		local isCutting = activeMower:GetAttribute("IsCutting") == true
+	if Config.ENABLE_ENGINE_VIBRATION and SettingsStore.isScreenShakeEnabled() then
+		local isCutting = m:GetAttribute("IsCutting") == true
 		local targetAmp = 0
 		if engineOn then
 			targetAmp = if isCutting then Config.ENGINE_VIBRATION_CUTTING else Config.ENGINE_VIBRATION_IDLE
@@ -261,24 +229,22 @@ local function updateMowerCamera(dt: number)
 				0
 			)
 		end
-	else
-		vibAmpCurrent = 0
 	end
+	vibOffset += CoffeeController.getShakeOffset(dt)
 
-	-- 4. Compose final POV CFrame
+	-- 4. Compose final POV CFrame with clamped Free-Look + Look-to-Apex
 	local yawRad = math.rad(lookYawDeg + apexYawDeg)
 	local pitchRad = math.rad(lookPitchDeg)
-	camera.CFrame = baseCF
+	cam.CFrame = baseCF
 		* CFrame.Angles(0, yawRad, 0)
 		* CFrame.Angles(pitchRad, 0, 0)
 		* CFrame.new(vibOffset)
 
+	-- 5. Keep character 100% hidden in seated First-Person so layered clothing/accessories never block view
 	setCharacterHidden(true)
-	if menuOpen then
-		HUD.setInteractPrompt(nil)
-	else
-		updateDashboardRaycast()
-	end
+
+	-- 6. Diegetic dashboard raycast prompt
+	updateDashboardRaycast(cam)
 end
 
 local function unbindMowerCamera()
@@ -289,17 +255,21 @@ local function unbindMowerCamera()
 end
 
 local function applyCameraState()
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
 	local char = player.Character
 	local humanoid = if char then char:FindFirstChildOfClass("Humanoid") else nil
 
-	if isSeated and isFirstPerson and activeMower and firstPersonCamRef then
+	if isSeated and isFirstPerson and firstPersonCamRef and activeMower then
 		lookYawDeg = 0
 		lookPitchDeg = 0
 		apexYawDeg = 0
 		vibAmpCurrent = 0
-		camera.CameraType = Enum.CameraType.Scriptable
-		camera.FieldOfView = getTargetFOV()
-		if isSettingsOpen() or ReceiptUI.isOpen() or isTouchMode() then
+		cam.CameraType = Enum.CameraType.Scriptable
+		cam.FieldOfView = SettingsStore.getFov()
+		if isAnyModalOpen() then
 			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 			UserInputService.MouseIconEnabled = true
 		else
@@ -315,45 +285,58 @@ local function applyCameraState()
 		return
 	end
 
+	-- Either Seated Third-Person OR On-Foot
 	unbindMowerCamera()
 	setCharacterHidden(false)
 	HUD.setInteractPrompt(nil)
-	camera.CameraType = Enum.CameraType.Custom
+	cam.CameraType = Enum.CameraType.Custom
 	if humanoid then
-		camera.CameraSubject = humanoid
+		cam.CameraSubject = humanoid
 	end
 	player.CameraMode = Enum.CameraMode.Classic
 	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 	UserInputService.MouseIconEnabled = true
 
 	if isSeated then
-		camera.FieldOfView = Config.CAMERA_FOV_THIRD_PERSON
+		cam.FieldOfView = Config.CAMERA_FOV_THIRD_PERSON
 		HUD.setCrosshairVisible(false)
 		snapClassicZoom(THIRD_PERSON_ZOOM)
 	else
 		if isFirstPerson then
-			camera.FieldOfView = getTargetFOV()
+			cam.FieldOfView = SettingsStore.getFov()
 			HUD.setCrosshairVisible(true)
 			snapClassicZoom(0.5)
 		else
-			camera.FieldOfView = Config.CAMERA_FOV_THIRD_PERSON
+			cam.FieldOfView = Config.CAMERA_FOV_THIRD_PERSON
 			HUD.setCrosshairVisible(false)
 			snapClassicZoom(THIRD_PERSON_ZOOM)
 		end
 	end
 end
 
+local function findMowerFromSeat(seat: BasePart?): Model?
+	if not seat or not seat:IsA("VehicleSeat") then
+		return nil
+	end
+	local curr: Instance? = seat.Parent
+	while curr and curr ~= workspace do
+		if curr:IsA("Model") and curr:IsDescendantOf(workspace) then
+			if CollectionService:HasTag(curr, Config.MOWER_TAG) or curr.Name == Config.MOWER_NAME then
+				return curr
+			end
+		end
+		curr = curr.Parent
+	end
+	return nil
+end
+
 local function unbindActiveMower()
+	local prevMower = activeMower
 	resetDriveConstraints()
-	disconnectList(mowerConnections)
-	AudioController.stopStarterCrank(activeMower)
-	AudioController.setActiveMower(nil)
-	InputManager.setDriving(false)
-	HUD.setDrivingState(false)
+	clearActiveMowerConns()
 
 	activeMower = nil
-	chassis = nil
-	driveSeat = nil
+	activeSeat = nil
 	hingeRL = nil
 	hingeRR = nil
 	steerFL = nil
@@ -364,43 +347,67 @@ local function unbindActiveMower()
 	radioBox = nil
 	fuelCap = nil
 	dashboardRayParams.FilterDescendantsInstances = {}
+
 	isSeated = false
 	holdingStart = false
 	holdElapsed = 0
 	holdTriggered = false
 	HUD.setStartProgress(nil)
+	AudioController.stopStarterCrank(prevMower)
+	HUD.setDrivingState(false)
+	applyCameraState()
+	updateFtueHint()
 end
 
-local function bindActiveMower(model: Model, seat: VehicleSeat)
-	unbindActiveMower()
-
-	local ch = model:FindFirstChild("Chassis") :: BasePart?
-	if not ch then
+local function bindActiveMower(mowerModel: Model, seat: VehicleSeat)
+	if activeMower == mowerModel and isSeated then
 		return
 	end
-	local rl = ch:FindFirstChild("Hinge_Wheel_RL") :: HingeConstraint?
-	local rr = ch:FindFirstChild("Hinge_Wheel_RR") :: HingeConstraint?
-	local sfl = ch:FindFirstChild("Steer_FL") :: HingeConstraint?
-	local sfr = ch:FindFirstChild("Steer_FR") :: HingeConstraint?
-	if not rl or not rr or not sfl or not sfr then
-		warn("[MowerController] Mower missing HingeConstraints:", model:GetFullName())
+	clearActiveMowerConns()
+
+	local chassisInst = mowerModel:WaitForChild("Chassis", 5)
+	if not chassisInst or not chassisInst:IsA("BasePart") then
+		return
+	end
+	local rl = chassisInst:WaitForChild("Hinge_Wheel_RL", 5)
+	local rr = chassisInst:WaitForChild("Hinge_Wheel_RR", 5)
+	local fl = chassisInst:WaitForChild("Steer_FL", 5)
+	local fr = chassisInst:WaitForChild("Steer_FR", 5)
+	if not (rl and rl:IsA("HingeConstraint"))
+		or not (rr and rr:IsA("HingeConstraint"))
+		or not (fl and fl:IsA("HingeConstraint"))
+		or not (fr and fr:IsA("HingeConstraint"))
+	then
 		return
 	end
 
-	activeMower = model
-	chassis = ch
-	driveSeat = seat
+	-- Re-verify player is still sitting in this seat after WaitForChild
+	local char = player.Character
+	local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+	if not hum or hum.SeatPart ~= seat then
+		return
+	end
+
+	activeMower = mowerModel
+	activeSeat = seat
 	hingeRL = rl
 	hingeRR = rr
-	steerFL = sfl
-	steerFR = sfr
-	firstPersonCamRef = model:FindFirstChild("FirstPersonCamRef") :: BasePart?
+	steerFL = fl
+	steerFR = fr
 
-	ignitionKey = model:FindFirstChild("IgnitionKey") :: BasePart?
-	bladeLever = model:FindFirstChild("BladeLever") :: BasePart?
-	radioBox = model:FindFirstChild("RadioBox") :: BasePart?
-	fuelCap = model:FindFirstChild("FuelCap") :: BasePart?
+	local camRef = mowerModel:FindFirstChild("FirstPersonCamRef")
+	firstPersonCamRef = if camRef and camRef:IsA("BasePart") then camRef else nil
+	local ik = mowerModel:FindFirstChild("IgnitionKey")
+	ignitionKey = if ik and ik:IsA("BasePart") then ik else nil
+	local bl = mowerModel:FindFirstChild("BladeLever")
+	bladeLever = if bl and bl:IsA("BasePart") then bl else nil
+	local rb = mowerModel:FindFirstChild("RadioBox")
+	radioBox = if rb and rb:IsA("BasePart") then rb else nil
+	local fc = mowerModel:FindFirstChild("FuelCap")
+	fuelCap = if fc and fc:IsA("BasePart") then fc else nil
 
+	dashboardRayParams = RaycastParams.new()
+	dashboardRayParams.FilterType = Enum.RaycastFilterType.Include
 	local targets: { Instance } = {}
 	if ignitionKey then table.insert(targets, ignitionKey) end
 	if bladeLever then table.insert(targets, bladeLever) end
@@ -408,75 +415,76 @@ local function bindActiveMower(model: Model, seat: VehicleSeat)
 	if fuelCap then table.insert(targets, fuelCap) end
 	dashboardRayParams.FilterDescendantsInstances = targets
 
-	AudioController.setActiveMower(model)
-	isSeated = true
-	isFirstPerson = true
-	InputManager.setDriving(true)
-	HUD.setDrivingState(true)
-
-	table.insert(mowerConnections, model:GetAttributeChangedSignal("EngineOn"):Connect(function()
+	table.insert(activeMowerConns, mowerModel:GetAttributeChangedSignal("EngineOn"):Connect(function()
 		updateHUDStatus()
 		updateFtueHint()
 	end))
-	table.insert(mowerConnections, model:GetAttributeChangedSignal("BladeEngaged"):Connect(function()
+	table.insert(activeMowerConns, mowerModel:GetAttributeChangedSignal("BladeEngaged"):Connect(function()
 		updateHUDStatus()
 		updateFtueHint()
 	end))
-	table.insert(mowerConnections, model:GetAttributeChangedSignal("Fuel"):Connect(function()
+	table.insert(activeMowerConns, mowerModel:GetAttributeChangedSignal("Fuel"):Connect(function()
 		updateHUDStatus()
 	end))
-	table.insert(mowerConnections, model.Destroying:Connect(function()
-		if activeMower == model then
+	table.insert(activeMowerConns, mowerModel.AncestryChanged:Connect(function()
+		if not mowerModel:IsDescendantOf(workspace) then
 			unbindActiveMower()
-			applyCameraState()
-			updateHUDStatus()
-			updateFtueHint()
 		end
 	end))
 
+	isSeated = true
+	isFirstPerson = true
+	holdingStart = false
+	holdElapsed = 0
+	holdTriggered = false
+	currentAngularVel = 0
+	HUD.setStartProgress(nil)
+	HUD.setDrivingState(true)
 	updateHUDStatus()
 	applyCameraState()
 	updateFtueHint()
 end
 
-local function refreshSeatBinding()
+local function refreshSeatState()
 	local char = player.Character
-	local humanoid = if char then char:FindFirstChildOfClass("Humanoid") else nil
-	local seatPart = if humanoid then humanoid.SeatPart else nil
+	local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+	local seat = if hum then hum.SeatPart else nil
+	local targetMower = findMowerFromSeat(seat)
 
-	if seatPart and seatPart:IsA("VehicleSeat") and seatPart.Name == "DriveSeat" then
-		local mowerModel = findTaggedMowerAncestor(seatPart)
-		if mowerModel then
-			if activeMower ~= mowerModel then
-				bindActiveMower(mowerModel, seatPart)
-			end
-			return
+	if targetMower and seat and seat:IsA("VehicleSeat") then
+		if activeMower ~= targetMower or not isSeated then
+			task.spawn(bindActiveMower, targetMower, seat)
+		end
+	else
+		if isSeated or activeMower ~= nil then
+			unbindActiveMower()
 		end
 	end
+end
 
-	if isSeated or activeMower ~= nil then
-		unbindActiveMower()
-		applyCameraState()
-		updateHUDStatus()
-		updateFtueHint()
+local function clearCharConns()
+	for i = 1, #charConns do
+		charConns[i]:Disconnect()
 	end
+	table.clear(charConns)
 end
 
 local function bindCharacter(char: Model)
-	disconnectList(charConnections)
-	local humanoid = char:WaitForChild("Humanoid") :: Humanoid
-	table.insert(charConnections, humanoid:GetPropertyChangedSignal("SeatPart"):Connect(refreshSeatBinding))
-	table.insert(charConnections, humanoid.Seated:Connect(function()
-		refreshSeatBinding()
+	clearCharConns()
+	local hum = char:WaitForChild("Humanoid") :: Humanoid
+	table.insert(charConns, hum:GetPropertyChangedSignal("SeatPart"):Connect(refreshSeatState))
+	table.insert(charConns, hum.Seated:Connect(function()
+		refreshSeatState()
 	end))
-	refreshSeatBinding()
+	table.insert(charConns, hum.Died:Connect(function()
+		if isSeated or activeMower ~= nil then
+			unbindActiveMower()
+		end
+	end))
+	refreshSeatState()
 end
 
 function MowerController.init(remotesFolder: Folder)
-	dashboardRayParams = RaycastParams.new()
-	dashboardRayParams.FilterType = Enum.RaycastFilterType.Include
-	dashboardRayParams.FilterDescendantsInstances = {}
-
 	actionRemote = remotesFolder:WaitForChild(Config.REMOTE_MOWER_ACTION) :: RemoteEvent
 	alertRemote = remotesFolder:WaitForChild(Config.REMOTE_MOWER_ALERT) :: RemoteEvent
 
@@ -484,30 +492,9 @@ function MowerController.init(remotesFolder: Folder)
 		HUD.showAlert(msg, 2.5)
 	end)
 
-	CollectionService:GetInstanceRemovedSignal(Config.MOWER_TAG):Connect(function(inst: Instance)
-		if inst == activeMower then
-			unbindActiveMower()
-			applyCameraState()
-			updateHUDStatus()
-			updateFtueHint()
-		end
-	end)
-
-	if player.Character then
-		bindCharacter(player.Character)
-	end
-	player.CharacterAdded:Connect(bindCharacter)
-
-	player:GetAttributeChangedSignal("Setting_FOV"):Connect(function()
-		if isFirstPerson then
-			camera.FieldOfView = getTargetFOV()
-		end
-	end)
-
-	-- Clamped Free-Look while seated in First-Person:
-	-- Mouse movement on PC; smooth touch-drag on free screen area for Touch devices.
+	-- Clamped mouse Free-Look while seated in First-Person (paused when Settings/Lobby/Receipt modal is open)
 	UserInputService.InputChanged:Connect(function(input: InputObject, gameProcessed: boolean)
-		if gameProcessed or not isSeated or not isFirstPerson or isSettingsOpen() or ReceiptUI.isOpen() then
+		if gameProcessed or not isSeated or not isFirstPerson or isAnyModalOpen() then
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
@@ -521,65 +508,63 @@ function MowerController.init(remotesFolder: Folder)
 				Config.CAMERA_PITCH_MIN,
 				Config.CAMERA_PITCH_MAX
 			)
-		elseif input.UserInputType == Enum.UserInputType.Touch then
-			local touchSens = Config.CAMERA_MOUSE_SENSITIVITY * 1.35
-			lookYawDeg = math.clamp(
-				lookYawDeg - input.Delta.X * touchSens,
-				-Config.CAMERA_YAW_LIMIT,
-				Config.CAMERA_YAW_LIMIT
-			)
-			lookPitchDeg = math.clamp(
-				lookPitchDeg - input.Delta.Y * touchSens,
-				Config.CAMERA_PITCH_MIN,
-				Config.CAMERA_PITCH_MAX
-			)
 		end
 	end)
 
-	-- All discrete & hold actions routed through centralized InputManager (PC / Gamepad / Mobile)
-	InputManager.onPressed("ToggleCamera", function()
-		if isSettingsOpen() then
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if gameProcessed then
 			return
 		end
-		isFirstPerson = not isFirstPerson
-		applyCameraState()
-	end)
 
-	InputManager.onPressed("IgnitionHold", function()
-		if not isSeated or not activeMower or isSettingsOpen() then
+		if input.KeyCode == Config.KEY_TOGGLE_CAMERA then
+			isFirstPerson = not isFirstPerson
+			applyCameraState()
 			return
 		end
-		holdingStart = true
-		holdElapsed = 0
-		holdTriggered = false
-		AudioController.playStarterCrank(activeMower)
-	end)
 
-	InputManager.onReleased("IgnitionHold", function()
-		holdingStart = false
-		holdElapsed = 0
-		holdTriggered = false
-		HUD.setStartProgress(nil)
-		AudioController.stopStarterCrank(activeMower)
-	end)
-
-	InputManager.onPressed("ToggleBlades", function()
-		if not isSeated or not activeMower or isSettingsOpen() then
+		if not isSeated or not activeMower then
 			return
 		end
-		actionRemote:FireServer("ToggleBlades")
+
+		if input.KeyCode == Config.KEY_START_ENGINE then
+			holdingStart = true
+			holdElapsed = 0
+			holdTriggered = false
+			AudioController.playStarterCrank(activeMower)
+		elseif input.KeyCode == Config.KEY_TOGGLE_BLADES then
+			actionRemote:FireServer("ToggleBlades")
+		elseif input.KeyCode == Config.KEY_RADIO then
+			actionRemote:FireServer("ToggleRadio")
+		end
 	end)
 
-	InputManager.onPressed("ToggleRadio", function()
-		if not isSeated or not activeMower or isSettingsOpen() then
-			return
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		if input.KeyCode == Config.KEY_START_ENGINE then
+			holdingStart = false
+			holdElapsed = 0
+			holdTriggered = false
+			HUD.setStartProgress(nil)
+			AudioController.stopStarterCrank(activeMower)
 		end
-		actionRemote:FireServer("ToggleRadio")
+	end)
+
+	-- Update on-foot First-Person FOV live when SettingsStore changes
+	SettingsStore.onChanged(function(st)
+		local cam = workspace.CurrentCamera
+		if cam and isFirstPerson and not isSeated then
+			cam.FieldOfView = st.fov
+		end
 	end)
 
 	-- Hold-to-start timer & HingeConstraint physics driving with rear-wheel differential
 	RunService.Heartbeat:Connect(function(dt: number)
-		if not isSeated or not activeMower or not driveSeat or not hingeRL or not hingeRR or not steerFL or not steerFR then
+		local m = activeMower
+		local seat = activeSeat
+		local rl = hingeRL
+		local rr = hingeRR
+		local fl = steerFL
+		local fr = steerFR
+		if not isSeated or not m or not seat or not rl or not rr or not fl or not fr then
 			return
 		end
 
@@ -593,18 +578,18 @@ function MowerController.init(remotesFolder: Folder)
 			end
 		end
 
-		local engineOn = activeMower:GetAttribute("EngineOn") == true
+		local engineOn = m:GetAttribute("EngineOn") == true
 		if not engineOn then
 			currentAngularVel = 0
-			steerFL.TargetAngle = 0
-			steerFR.TargetAngle = 0
-			hingeRL.AngularVelocity = 0
-			hingeRR.AngularVelocity = 0
+			fl.TargetAngle = 0
+			fr.TargetAngle = 0
+			rl.AngularVelocity = 0
+			rr.AngularVelocity = 0
 			return
 		end
 
-		local throttle = driveSeat.ThrottleFloat
-		local steer = driveSeat.SteerFloat
+		local throttle = seat.ThrottleFloat
+		local steer = seat.SteerFloat
 
 		local targetAngularVel = -throttle * Config.MAX_WHEEL_ANGULAR_VELOCITY
 		local isAccelerating = math.abs(targetAngularVel) > math.abs(currentAngularVel)
@@ -613,19 +598,23 @@ function MowerController.init(remotesFolder: Folder)
 		currentAngularVel = moveTowards(currentAngularVel, targetAngularVel, rate * dt)
 
 		local targetSteerAngle = -steer * Config.MAX_STEER_ANGLE
-		steerFL.TargetAngle = targetSteerAngle
-		steerFR.TargetAngle = targetSteerAngle
+		fl.TargetAngle = targetSteerAngle
+		fr.TargetAngle = targetSteerAngle
 
 		-- Rear-wheel differential (Physics Note 4A)
 		local k = math.tan(math.rad(targetSteerAngle)) * 0.5
-		hingeRL.AngularVelocity = currentAngularVel * (1 - k)
-		hingeRR.AngularVelocity = currentAngularVel * (1 + k)
+		rl.AngularVelocity = currentAngularVel * (1 - k)
+		rr.AngularVelocity = currentAngularVel * (1 + k)
 	end)
 
+	if player.Character then
+		bindCharacter(player.Character)
+	end
+	player.CharacterAdded:Connect(bindCharacter)
+
+	HUD.setDrivingState(false)
 	applyCameraState()
-	updateHUDStatus()
 	updateFtueHint()
-	print("[MowerController] Initialized multi-mower controller (S12-1)")
 end
 
 return MowerController

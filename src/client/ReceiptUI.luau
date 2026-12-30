@@ -9,6 +9,12 @@ local Config = require(Shared:WaitForChild("Config"))
 
 local ReceiptUI = {}
 
+export type AwardEntry = {
+	title: string,
+	playerName: string,
+	detail: string,
+}
+
 export type ReceiptData = {
 	coverage: number,
 	elapsedSeconds: number,
@@ -19,6 +25,7 @@ export type ReceiptData = {
 	fine: number,
 	totalPay: number,
 	clientComment: string,
+	awards: { AwardEntry }?,
 }
 
 local screenGui: ScreenGui
@@ -65,7 +72,16 @@ function ReceiptUI.show(data: ReceiptData)
 	}
 	detailsLabel.Text = table.concat(lines, "\n")
 	totalLabel.Text = string.format("TOTAL KOMISI : $%d", data.totalPay)
-	commentLabel.Text = data.clientComment
+	local commentText = data.clientComment
+	if data.awards and #data.awards > 0 then
+		local awardLines = {}
+		for i = 1, math.min(3, #data.awards) do
+			local a = data.awards[i]
+			table.insert(awardLines, string.format("* %s: %s (%s)", a.title, a.playerName, a.detail))
+		end
+		commentText = commentText .. "\n" .. table.concat(awardLines, "\n")
+	end
+	commentLabel.Text = commentText
 	setOpen(true)
 end
 
@@ -104,7 +120,7 @@ function ReceiptUI.init(
 	card.Name = "ReceiptCard"
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.5)
-	card.Size = UDim2.fromOffset(420, 440)
+	card.Size = UDim2.fromOffset(440, 490)
 	card.BackgroundColor3 = Color3.fromRGB(247, 244, 234)
 	card.BorderSizePixel = 0
 	card.Parent = overlay
@@ -148,7 +164,7 @@ function ReceiptUI.init(
 	totalLabel.Parent = card
 
 	commentLabel = Instance.new("TextLabel")
-	commentLabel.Size = UDim2.new(1, -36, 0, 62)
+	commentLabel.Size = UDim2.new(1, -36, 0, 110)
 	commentLabel.Position = UDim2.fromOffset(18, 290)
 	commentLabel.BackgroundTransparency = 1
 	commentLabel.Font = Enum.Font.RobotoMono
@@ -161,7 +177,7 @@ function ReceiptUI.init(
 	local replayBtn = Instance.new("TextButton")
 	replayBtn.Name = "ReplayButton"
 	replayBtn.Size = UDim2.fromOffset(230, 42)
-	replayBtn.Position = UDim2.fromOffset(18, 374)
+	replayBtn.Position = UDim2.fromOffset(18, 424)
 	replayBtn.BackgroundColor3 = Color3.fromRGB(58, 128, 52)
 	replayBtn.BorderSizePixel = 0
 	replayBtn.Font = Enum.Font.RobotoMono
@@ -177,7 +193,7 @@ function ReceiptUI.init(
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "CloseButton"
 	closeBtn.Size = UDim2.fromOffset(138, 42)
-	closeBtn.Position = UDim2.fromOffset(264, 374)
+	closeBtn.Position = UDim2.fromOffset(264, 424)
 	closeBtn.BackgroundColor3 = Color3.fromRGB(190, 184, 168)
 	closeBtn.BorderSizePixel = 0
 	closeBtn.Font = Enum.Font.RobotoMono

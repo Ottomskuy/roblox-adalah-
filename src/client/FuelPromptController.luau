@@ -9,18 +9,13 @@ local Config = require(Shared:WaitForChild("Config"))
 
 local FuelPromptController = {}
 
-type WatchedMower = {
-	model: Model,
-	fuelCap: BasePart?,
-	connections: { RBXScriptConnection },
-}
-
 local player = Players.LocalPlayer
-local watchedMowers: { [Model]: WatchedMower } = {}
-local ancestryConns: { [Instance]: RBXScriptConnection } = {}
-local fuelCanModel: Model?
-local refillStation: BasePart?
-local strimmerPickup: Model?
+local trackedMowers: { [Model]: { RBXScriptConnection } } = {}
+local tagWatchConns: { [Instance]: RBXScriptConnection } = {}
+
+local fuelCanModel: Model? = nil
+local refillStation: BasePart? = nil
+local strimmerPickup: Model? = nil
 
 local charConnections: { RBXScriptConnection } = {}
 local toolFuelConn: RBXScriptConnection? = nil
@@ -59,13 +54,15 @@ local function updatePrompts()
 	local strimmerPrompt = findPrompt(strimmerPickup, "StrimmerPickupPrompt")
 
 	if isSeated then
-		for _, entry in pairs(watchedMowers) do
-			local pourPrompt = findPrompt(entry.fuelCap, "FuelPourPrompt")
-			if pourPrompt then pourPrompt.Enabled = false end
-		end
 		if canPrompt then canPrompt.Enabled = false end
 		if refillPrompt then refillPrompt.Enabled = false end
 		if strimmerPrompt then strimmerPrompt.Enabled = false end
+		for mower in pairs(trackedMowers) do
+			local pourPrompt = findPrompt(mower:FindFirstChild("FuelCap"), "FuelPourPrompt")
+			if pourPrompt then
+				pourPrompt.Enabled = false
+			end
+		end
 		return
 	end
 
@@ -79,10 +76,10 @@ local function updatePrompts()
 		then ((heldCan:GetAttribute("CurrentFuel") :: number?) or 0)
 		else 0
 
-	for _, entry in pairs(watchedMowers) do
-		local pourPrompt = findPrompt(entry.fuelCap, "FuelPourPrompt")
+	for mower in pairs(trackedMowers) do
+		local pourPrompt = findPrompt(mower:FindFirstChild("FuelCap"), "FuelPourPrompt")
 		if pourPrompt then
-			local mowerFuel = (entry.model:GetAttribute("Fuel") :: number?) or 0
+			local mowerFuel = (mower:GetAttribute("Fuel") :: number?) or 0
 			pourPrompt.Enabled = isHoldingCan
 				and (mowerFuel < (Config.FUEL_MAX - 0.1))
 				and (canFuel > 0.01)
@@ -90,61 +87,69 @@ local function updatePrompts()
 	end
 end
 
-local function unregisterMower(inst: Instance)
-	if not inst:IsA("Model") then
+local function untrackMower(model: Model)
+	local conns = trackedMowers[model]
+	if not conns then
 		return
 	end
-	local entry = watchedMowers[inst]
-	if not entry then
-		return
+	for i = 1, #conns do
+		conns[i]:Disconnect()
 	end
-	for i = 1, #entry.connections do
-		entry.connections[i]:Disconnect()
-	end
-	table.clear(entry.connections)
-	watchedMowers[inst] = nil
+	table.clear(conns)
+	trackedMowers[model] = nil
 end
 
-local function registerMower(inst: Instance)
-	if not inst:IsA("Model") or watchedMowers[inst] then
+local function trackMower(inst: Instance)
+	if not inst:IsA("Model") or not inst:IsDescendantOf(workspace) then
 		return
 	end
-	if not inst:IsDescendantOf(workspace) then
+	if trackedMowers[inst] then
 		return
 	end
-	local fuelCap = inst:FindFirstChild("FuelCap") :: BasePart?
-	local entry: WatchedMower = {
-		model = inst,
-		fuelCap = fuelCap,
-		connections = {},
-	}
-	watchedMowers[inst] = entry
 
-	local function bindFuelCap(cap: BasePart)
-		entry.fuelCap = cap
-		table.insert(entry.connections, cap.ChildAdded:Connect(function(child: Instance)
-			if child:IsA("ProximityPrompt") then
-				updatePrompts()
-			end
-		end))
-		updatePrompts()
-	end
+	local conns: { RBXScriptConnection } = {}
+	trackedMowers[inst] = conns
 
-	table.insert(entry.connections, inst:GetAttributeChangedSignal("Fuel"):Connect(updatePrompts))
-	if fuelCap then
-		bindFuelCap(fuelCap)
-	end
-	-- Handle StreamingEnabled where FuelCap replicates after the Model
-	table.insert(entry.connections, inst.ChildAdded:Connect(function(child: Instance)
-		if child.Name == "FuelCap" and child:IsA("BasePart") then
-			bindFuelCap(child)
+	table.insert(conns, inst:GetAttributeChangedSignal("Fuel"):Connect(updatePrompts))
+	table.insert(conns, inst.DescendantAdded:Connect(function(desc: Instance)
+		if desc:IsA("ProximityPrompt") and desc.Name == "FuelPourPrompt" then
+			updatePrompts()
 		end
 	end))
-	table.insert(entry.connections, inst.Destroying:Connect(function()
-		unregisterMower(inst)
+	table.insert(conns, inst.Destroying:Connect(function()
+		untrackMower(inst)
 	end))
 
 	updatePrompts()
+end
+
+local function watchTaggedMower(inst: Instance)
+	if not inst:IsA("Model") then
+		return
+	end
+	if inst:IsDescendantOf(workspace) then
+		trackMower(inst)
+	end
+	if not tagWatchConns[inst] then
+		tagWatchConns[inst] = inst.AncestryChanged:Connect(function()
+			if inst:IsDescendantOf(workspace) then
+				trackMower(inst)
+			else
+				untrackMower(inst)
+			end
+		end)
+	end
+end
+
+local function unwatchTaggedMower(inst: Instance)
+	local conn = tagWatchConns[inst]
+	if conn then
+		conn:Disconnect()
+		tagWatchConns[inst] = nil
+	end
+	if inst:IsA("Model") then
+		untrackMower(inst)
+	end
 end
 
 local function watchEquippedFuelCan(tool: Tool?)
@@ -193,34 +198,12 @@ end
 
 function FuelPromptController.init()
 	local mapFolder = workspace:WaitForChild(Config.MAP_NAME)
-	fuelCanModel = mapFolder:FindFirstChild(Config.FUEL_CAN_MODEL) :: Model?
-	refillStation = mapFolder:FindFirstChild(Config.FUEL_REFILL_STATION) :: BasePart?
-	strimmerPickup = mapFolder:FindFirstChild(Config.STRIMMER_PICKUP_MODEL) :: Model?
-
-	local function watchTaggedMower(inst: Instance)
-		if not inst:IsA("Model") or ancestryConns[inst] then
-			return
-		end
-		ancestryConns[inst] = inst.AncestryChanged:Connect(function()
-			if inst:IsDescendantOf(workspace) then
-				registerMower(inst)
-			else
-				unregisterMower(inst)
-			end
-		end)
-		if inst:IsDescendantOf(workspace) then
-			registerMower(inst)
-		end
-	end
-
-	local function unwatchTaggedMower(inst: Instance)
-		local conn = ancestryConns[inst]
-		if conn then
-			conn:Disconnect()
-			ancestryConns[inst] = nil
-		end
-		unregisterMower(inst)
-	end
+	local fc = mapFolder:FindFirstChild(Config.FUEL_CAN_MODEL)
+	fuelCanModel = if fc and fc:IsA("Model") then fc else nil
+	local rsPart = mapFolder:FindFirstChild(Config.FUEL_REFILL_STATION)
+	refillStation = if rsPart and rsPart:IsA("BasePart") then rsPart else nil
+	local spModel = mapFolder:FindFirstChild(Config.STRIMMER_PICKUP_MODEL)
+	strimmerPickup = if spModel and spModel:IsA("Model") then spModel else nil
 
 	for _, inst in ipairs(CollectionService:GetTagged(Config.MOWER_TAG)) do
 		watchTaggedMower(inst)
@@ -228,13 +211,18 @@ function FuelPromptController.init()
 	CollectionService:GetInstanceAddedSignal(Config.MOWER_TAG):Connect(watchTaggedMower)
 	CollectionService:GetInstanceRemovedSignal(Config.MOWER_TAG):Connect(unwatchTaggedMower)
 
+	local defaultMower = workspace:FindFirstChild(Config.MOWER_NAME)
+	if defaultMower then
+		watchTaggedMower(defaultMower)
+	end
+
 	if player.Character then
 		bindCharacter(player.Character)
 	end
 	player.CharacterAdded:Connect(bindCharacter)
 
 	updatePrompts()
-	print("[FuelPromptController] Initialized multi-mower prompts (S12-1)")
+	print("[FuelPromptController] Initialized multi-mower")
 end
 
 return FuelPromptController

@@ -228,7 +228,7 @@ function StrimmerServer.init(remotesFolder: Folder)
 		lastCutTime[player] = now
 
 		local stripeDir = GrassGridServer.getStripeForDirection(root.CFrame.LookVector)
-		local newlyCut = GrassGridServer.cutCircle(targetPos, Config.STRIMMER_RADIUS, stripeDir)
+		local newlyCut = GrassGridServer.cutCircle(targetPos, Config.STRIMMER_RADIUS, stripeDir, player)
 		if emitter then
 			emitter.Enabled = (newlyCut > 0)
 		end

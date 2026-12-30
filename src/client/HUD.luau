@@ -27,7 +27,6 @@ local isFuelLow = false
 local isFuelEmpty = false
 local isDriving = false
 local isStrimmerEquipped = false
-local currentPref: Enum.PreferredInput = Enum.PreferredInput.KeyboardAndMouse
 
 local function refreshContextualHUD()
 	if not statusPanel or not statusLabel or not coverageLabel or not fuelLabel or not hintLabel then
@@ -37,41 +36,17 @@ local function refreshContextualHUD()
 	statusLabel.Visible = isDriving
 	fuelLabel.Visible = isDriving
 	coverageLabel.Visible = true
-
-	if currentPref == Enum.PreferredInput.Touch then
-		hintLabel.Visible = false
-		statusPanel.AnchorPoint = Vector2.new(0, 0)
-		statusPanel.Position = UDim2.new(0, 16, 0, 64)
-		statusPanel.Size = UDim2.fromOffset(250, 0)
-		return
-	end
-
 	hintLabel.Visible = true
-	statusPanel.AnchorPoint = Vector2.new(0, 1)
-	statusPanel.Position = UDim2.new(0, 20, 1, -20)
 
-	if currentPref == Enum.PreferredInput.Gamepad then
-		if isDriving then
-			hintLabel.Text = "[X] Start | [RB] Blades | [D-Right] Radio | [Y] Cam | [D-Up] Scan"
-			statusPanel.Size = UDim2.fromOffset(465, 0)
-		elseif isStrimmerEquipped then
-			hintLabel.Text = "Hold [R2] Trim | [Y] Cam | [D-Up] Scan"
-			statusPanel.Size = UDim2.fromOffset(310, 0)
-		else
-			hintLabel.Text = "[Y] Cam | [D-Up] Scan"
-			statusPanel.Size = UDim2.fromOffset(230, 0)
-		end
+	if isDriving then
+		hintLabel.Text = "Hold [E] Start | [F] Blades | [R] Radio | [V] Cam | [H] Scan"
+		statusPanel.Size = UDim2.fromOffset(445, 0)
+	elseif isStrimmerEquipped then
+		hintLabel.Text = "Hold [LMB] Trim | [V] Cam | [H] Scan"
+		statusPanel.Size = UDim2.fromOffset(300, 0)
 	else
-		if isDriving then
-			hintLabel.Text = "Hold [E] Start | [F] Blades | [R] Radio | [V] Cam | [H] Scan"
-			statusPanel.Size = UDim2.fromOffset(445, 0)
-		elseif isStrimmerEquipped then
-			hintLabel.Text = "Hold [LMB] Trim | [V] Cam | [H] Scan"
-			statusPanel.Size = UDim2.fromOffset(300, 0)
-		else
-			hintLabel.Text = "[V] Cam | [H] Scan"
-			statusPanel.Size = UDim2.fromOffset(220, 0)
-		end
+		hintLabel.Text = "[V] Cam | [H] Scan"
+		statusPanel.Size = UDim2.fromOffset(220, 0)
 	end
 end
 
@@ -132,7 +107,7 @@ function HUD.init()
 	promptStroke.Thickness = 1
 	promptStroke.Parent = promptLabel
 
-	-- Bottom-left contextual status panel (auto-resizes cleanly via UIListLayout + AutomaticSize.Y)
+	-- Bottom-left contextual status panel (auto-resizes via UIListLayout + AutomaticSize.Y)
 	statusPanel = Instance.new("Frame")
 	statusPanel.Name = "StatusPanel"
 	statusPanel.AnchorPoint = Vector2.new(0, 1)
@@ -316,11 +291,6 @@ function HUD.init()
 		end
 	end)
 
-	refreshContextualHUD()
-end
-
-function HUD.setPreferredInput(pref: Enum.PreferredInput)
-	currentPref = pref
 	refreshContextualHUD()
 end
 

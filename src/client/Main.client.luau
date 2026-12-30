@@ -22,26 +22,22 @@ if camera then
 	camera.FieldOfView = math.clamp(Config.CAMERA_FOV_DEFAULT, Config.CAMERA_FOV_MIN, Config.CAMERA_FOV_MAX)
 end
 
-local InputManager = require(script.Parent:WaitForChild("InputManager"))
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
+local CoffeeController = require(script.Parent:WaitForChild("CoffeeController"))
 local HUD = require(script.Parent:WaitForChild("HUD"))
 local GrassGridRenderer = require(script.Parent:WaitForChild("GrassGridRenderer"))
+local LobbyUI = require(script.Parent:WaitForChild("LobbyUI"))
 local MowerController = require(script.Parent:WaitForChild("MowerController"))
 local ReceiptUI = require(script.Parent:WaitForChild("ReceiptUI"))
+local SettingsUI = require(script.Parent:WaitForChild("SettingsUI"))
 local StrimmerController = require(script.Parent:WaitForChild("StrimmerController"))
 local FuelPromptController = require(script.Parent:WaitForChild("FuelPromptController"))
-local SettingsController = require(script.Parent:WaitForChild("SettingsController"))
-local MobileControlsUI = require(script.Parent:WaitForChild("MobileControlsUI"))
-
--- Initialize InputManager FIRST so all controllers and UIs bind cleanly to IAS + PreferredInput
-InputManager.init()
 
 HUD.init()
-HUD.setPreferredInput(InputManager.getPreferredInput())
-InputManager.onPreferredInputChanged(HUD.setPreferredInput)
-
+SettingsUI.init()
+LobbyUI.init(remotesFolder)
 AudioController.init(remotesFolder)
-SettingsController.init()
+CoffeeController.init(remotesFolder)
 GrassGridRenderer.init(remotesFolder)
 ReceiptUI.init(
 	remotesFolder,
@@ -58,6 +54,7 @@ ReceiptUI.init(
 MowerController.init(remotesFolder)
 StrimmerController.init(remotesFolder)
 FuelPromptController.init()
-MobileControlsUI.init()
 
-print("[One More Lawn] Client initialized (Sprint 1-2: Multi-Mower + IAS + Mobile)")
+-- Fuel HUD sync is now handled per active mower inside MowerController
+
+print("[One More Lawn] Client initialized (Sprint 1-1-2)")

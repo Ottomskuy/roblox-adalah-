@@ -1,12 +1,14 @@
 --!strict
 
 local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local SettingsStore = require(Shared:WaitForChild("SettingsStore"))
 
 local AudioController = {}
 
@@ -22,36 +24,20 @@ type MowerAudioRig = {
 	fuelPourPlayer: AudioPlayer,
 	enginePitchCurrent: number,
 	createdInstances: { Instance },
-	connections: { RBXScriptConnection },
+	conns: { RBXScriptConnection },
 }
 
-local rigs: { [Model]: MowerAudioRig } = {}
-local pendingRegister: { [Model]: boolean } = {}
-local watchConns: { [Instance]: { RBXScriptConnection } } = {}
-local activeMowerForUI: Model? = nil
+local rigsByModel: { [Model]: MowerAudioRig } = {}
+local pendingSetup: { [Model]: boolean } = {}
+local tagWatchConns: { [Instance]: RBXScriptConnection } = {}
 
-local gnomeBreakPlayer: AudioPlayer
-local receiptPrintPlayer: AudioPlayer
-local strimmerBuzzPlayer: AudioPlayer
-local audioOutRef: AudioDeviceOutput? = nil
-local listenerWireRef: Wire? = nil
+local gnomeBreakPlayer: AudioPlayer? = nil
+local receiptPrintPlayer: AudioPlayer? = nil
+local strimmerBuzzPlayer: AudioPlayer? = nil
+local coffeeSipPlayer: AudioPlayer? = nil
+local softBumpPlayer: AudioPlayer? = nil
 
 local streamerMode = false
-
-local function countRigs(): number
-	local n = 0
-	for _ in pairs(rigs) do
-		n += 1
-	end
-	return n
-end
-
-local function isListenerWireValid(): boolean
-	return listenerWireRef ~= nil
-		and listenerWireRef.Parent ~= nil
-		and listenerWireRef.SourceInstance ~= nil
-		and listenerWireRef.TargetInstance ~= nil
-end
 
 local function wire(source: Instance, target: Instance): Wire
 	local w = Instance.new("Wire")
@@ -61,31 +47,25 @@ local function wire(source: Instance, target: Instance): Wire
 	return w
 end
 
-local function makePlayer(name: string, assetId: string, looping: boolean, volume: number, parent: Instance, created: { Instance }?): AudioPlayer
+local function makePlayer(name: string, assetId: string, looping: boolean, volume: number, parent: Instance): AudioPlayer
 	local p = Instance.new("AudioPlayer")
 	p.Name = name
 	p.Asset = assetId
 	p.Looping = looping
 	p.Volume = volume
 	p.Parent = parent
-	if created then
-		table.insert(created, p)
-	end
 	return p
 end
 
-local function ensureEmitter(parent: BasePart, name: string, created: { Instance }?): AudioEmitter
+local function ensureEmitter(parent: BasePart, name: string): (AudioEmitter, boolean)
 	local existing = parent:FindFirstChild(name)
 	if existing and existing:IsA("AudioEmitter") then
-		return existing
+		return existing, false
 	end
 	local emitter = Instance.new("AudioEmitter")
 	emitter.Name = name
 	emitter.Parent = parent
-	if created then
-		table.insert(created, emitter)
-	end
-	return emitter
+	return emitter, true
 end
 
 local function ensureListenerAndOutput(): AudioDeviceOutput
@@ -95,31 +75,19 @@ local function ensureListenerAndOutput(): AudioDeviceOutput
 		out.Name = "OneMoreLawnAudioOut"
 		out.Parent = SoundService
 	end
-	audioOutRef = out
 
-	local function attachListenerToCamera()
-		local cam = workspace.CurrentCamera
-		if not cam then
-			return
-		end
+	local cam = workspace.CurrentCamera
+	if cam then
 		local listener = cam:FindFirstChild("OneMoreLawnListener") :: AudioListener?
 		if not listener then
 			listener = Instance.new("AudioListener")
 			listener.Name = "OneMoreLawnListener"
 			listener.Parent = cam
 		end
-		local existingWire = listener:FindFirstChildOfClass("Wire")
-		if existingWire then
-			existingWire.SourceInstance = listener
-			existingWire.TargetInstance = out
-			listenerWireRef = existingWire
-		else
-			listenerWireRef = wire(listener, out)
+		if not listener:FindFirstChildOfClass("Wire") then
+			wire(listener, out)
 		end
 	end
-
-	attachListenerToCamera()
-	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(attachListenerToCamera)
 
 	return out
 end
@@ -127,20 +95,9 @@ end
 local function syncEngineAudio(rig: MowerAudioRig)
 	local engineOn = rig.model:GetAttribute("EngineOn") == true
 	if engineOn then
-		if rig.enginePlayer.Volume <= 0 then
-			rig.enginePlayer.Volume = 0.28
-		end
 		if not rig.enginePlayer.IsPlaying then
 			rig.enginePlayer:Play()
 		end
-		print(string.format(
-			"[AudioController][DEBUG] Engine ON (%s): IsReady=%s IsPlaying=%s Vol=%.2f ListenerWire=%s",
-			rig.model.Name,
-			tostring(rig.enginePlayer.IsReady),
-			tostring(rig.enginePlayer.IsPlaying),
-			rig.enginePlayer.Volume,
-			tostring(isListenerWireValid())
-		))
 	else
 		if rig.enginePlayer.IsPlaying then
 			rig.enginePlayer:Stop()
@@ -182,14 +139,6 @@ local function syncRadioAudio(rig: MowerAudioRig)
 		if not rig.radioPlayer.IsPlaying then
 			rig.radioPlayer:Play()
 		end
-		print(string.format(
-			"[AudioController][DEBUG] Radio ON (%s): IsReady=%s IsPlaying=%s Vol=%.2f StreamerMode=%s",
-			rig.model.Name,
-			tostring(rig.radioPlayer.IsReady),
-			tostring(rig.radioPlayer.IsPlaying),
-			rig.radioPlayer.Volume,
-			tostring(streamerMode)
-		))
 	else
 		if rig.radioPlayer.IsPlaying then
 			rig.radioPlayer:Stop()
@@ -210,217 +159,234 @@ local function syncFuelPourAudio(rig: MowerAudioRig)
 	end
 end
 
-local function playRigSwitchClick(rig: MowerAudioRig)
-	rig.switchPlayer.TimePosition = 0
-	rig.switchPlayer:Play()
+local function teardownMowerRig(model: Model)
+	pendingSetup[model] = nil
+	local rig = rigsByModel[model]
+	if not rig then
+		return
+	end
+	rigsByModel[model] = nil
+	for i = 1, #rig.conns do
+		rig.conns[i]:Disconnect()
+	end
+	table.clear(rig.conns)
+	for i = 1, #rig.createdInstances do
+		local inst = rig.createdInstances[i]
+		if inst.Parent then
+			inst:Destroy()
+		end
+	end
+	table.clear(rig.createdInstances)
 end
 
-local function unregisterMower(inst: Instance)
+local function setupMowerRig(model: Model)
+	if not model:IsDescendantOf(workspace) or rigsByModel[model] or pendingSetup[model] then
+		return
+	end
+	pendingSetup[model] = true
+
+	-- Wait gracefully for StreamingEnabled parts
+	local chassisInst = model:WaitForChild("Chassis", 10)
+	local bladeDeckInst = model:WaitForChild("BladeDeck", 10)
+	if not pendingSetup[model] or not model:IsDescendantOf(workspace) then
+		pendingSetup[model] = nil
+		return
+	end
+	pendingSetup[model] = nil
+
+	if not (chassisInst and chassisInst:IsA("BasePart"))
+		or not (bladeDeckInst and bladeDeckInst:IsA("BasePart"))
+	then
+		return
+	end
+
+	local radioBoxInst = model:FindFirstChild("RadioBox")
+	local radioHost: BasePart = if radioBoxInst and radioBoxInst:IsA("BasePart") then radioBoxInst else chassisInst
+	local fuelCapInst = model:FindFirstChild("FuelCap")
+	local fuelHost: BasePart = if fuelCapInst and fuelCapInst:IsA("BasePart") then fuelCapInst else chassisInst
+
+	local created: { Instance } = {}
+
+	-- 3D Emitter on Chassis (Engine, Starter, Switch Click)
+	local chassisEmitter, chNew = ensureEmitter(chassisInst, "ChassisEmitter")
+	if chNew then table.insert(created, chassisEmitter) end
+	local enginePlayer = makePlayer("EnginePlayer", Config.AUDIO_IDS.ENGINE_LOOP, true, 0, chassisInst)
+	local starterPlayer = makePlayer("StarterPlayer", Config.AUDIO_IDS.STARTER_CRANK, false, 0.55, chassisInst)
+	local switchPlayer = makePlayer("SwitchPlayer", Config.AUDIO_IDS.SWITCH_CLICK, false, 0.55, chassisInst)
+	table.insert(created, enginePlayer)
+	table.insert(created, starterPlayer)
+	table.insert(created, switchPlayer)
+	wire(enginePlayer, chassisEmitter)
+	wire(starterPlayer, chassisEmitter)
+	wire(switchPlayer, chassisEmitter)
+
+	-- 3D Emitter on BladeDeck (Grass ASMR + Sidewalk Sparks)
+	local deckEmitter, dkNew = ensureEmitter(bladeDeckInst, "DeckEmitter")
+	if dkNew then table.insert(created, deckEmitter) end
+	local grassCutPlayer = makePlayer("GrassCutPlayer", Config.AUDIO_IDS.GRASS_CUT, true, 0.5, bladeDeckInst)
+	local sparkPlayer = makePlayer("SparkPlayer", Config.AUDIO_IDS.SIDEWALK_SPARK, true, 0.65, bladeDeckInst)
+	table.insert(created, grassCutPlayer)
+	table.insert(created, sparkPlayer)
+	wire(grassCutPlayer, deckEmitter)
+	wire(sparkPlayer, deckEmitter)
+
+	-- 3D Emitter on RadioBox with transistor EQ filter
+	local radioEmitter, rdNew = ensureEmitter(radioHost, "RadioEmitter")
+	if rdNew then table.insert(created, radioEmitter) end
+	local radioPlayer = makePlayer("RadioPlayer", Config.AUDIO_IDS.RADIO_TRACKS[1], true, Config.RADIO_VOLUME, radioHost)
+	local eq = Instance.new("AudioEqualizer")
+	eq.Name = "TransistorEQ"
+	eq.LowGain = Config.RADIO_EQ_LOW
+	eq.MidGain = Config.RADIO_EQ_MID
+	eq.HighGain = Config.RADIO_EQ_HIGH
+	eq.Parent = radioHost
+	table.insert(created, radioPlayer)
+	table.insert(created, eq)
+	wire(radioPlayer, eq)
+	wire(eq, radioEmitter)
+
+	-- 3D Emitter on FuelCap (or Chassis fallback) for Fuel Pouring
+	local fuelEmitter, flNew = ensureEmitter(fuelHost, "FuelEmitter")
+	if flNew then table.insert(created, fuelEmitter) end
+	local fuelPourPlayer = makePlayer("FuelPourPlayer", Config.AUDIO_IDS.FUEL_POUR, true, 0.65, fuelHost)
+	table.insert(created, fuelPourPlayer)
+	wire(fuelPourPlayer, fuelEmitter)
+
+	local rig: MowerAudioRig = {
+		model = model,
+		chassis = chassisInst,
+		enginePlayer = enginePlayer,
+		starterPlayer = starterPlayer,
+		switchPlayer = switchPlayer,
+		grassCutPlayer = grassCutPlayer,
+		sparkPlayer = sparkPlayer,
+		radioPlayer = radioPlayer,
+		fuelPourPlayer = fuelPourPlayer,
+		enginePitchCurrent = Config.ENGINE_PITCH_IDLE,
+		createdInstances = created,
+		conns = {},
+	}
+
+	rigsByModel[model] = rig
+
+	table.insert(rig.conns, model:GetAttributeChangedSignal("EngineOn"):Connect(function()
+		if rig.starterPlayer.IsPlaying then
+			rig.starterPlayer:Stop()
+		end
+		rig.switchPlayer.TimePosition = 0
+		rig.switchPlayer:Play()
+		syncEngineAudio(rig)
+	end))
+	table.insert(rig.conns, model:GetAttributeChangedSignal("BladeEngaged"):Connect(function()
+		rig.switchPlayer.TimePosition = 0
+		rig.switchPlayer:Play()
+	end))
+	table.insert(rig.conns, model:GetAttributeChangedSignal("IsCutting"):Connect(function()
+		syncCuttingAudio(rig)
+	end))
+	table.insert(rig.conns, model:GetAttributeChangedSignal("SparkActive"):Connect(function()
+		syncSparkAudio(rig)
+	end))
+	table.insert(rig.conns, model:GetAttributeChangedSignal("RadioOn"):Connect(function()
+		rig.switchPlayer.TimePosition = 0
+		rig.switchPlayer:Play()
+		syncRadioAudio(rig)
+	end))
+	table.insert(rig.conns, model:GetAttributeChangedSignal("IsPouringFuel"):Connect(function()
+		syncFuelPourAudio(rig)
+	end))
+	table.insert(rig.conns, model.Destroying:Connect(function()
+		teardownMowerRig(model)
+	end))
+
+	syncEngineAudio(rig)
+	syncCuttingAudio(rig)
+	syncSparkAudio(rig)
+	syncRadioAudio(rig)
+	syncFuelPourAudio(rig)
+end
+
+local function watchTaggedMower(inst: Instance)
 	if not inst:IsA("Model") then
 		return
 	end
-	pendingRegister[inst] = nil
-	local rig = rigs[inst]
-	if not rig then
-		return
+	if inst:IsDescendantOf(workspace) then
+		task.spawn(setupMowerRig, inst)
 	end
-	for i = 1, #rig.connections do
-		rig.connections[i]:Disconnect()
-	end
-	table.clear(rig.connections)
-	for i = 1, #rig.createdInstances do
-		rig.createdInstances[i]:Destroy()
-	end
-	table.clear(rig.createdInstances)
-	rigs[inst] = nil
-	if activeMowerForUI == inst then
-		activeMowerForUI = nil
-	end
-end
-
-local function registerMower(inst: Instance)
-	if not inst:IsA("Model") or rigs[inst] or pendingRegister[inst] then
-		return
-	end
-	if not inst:IsDescendantOf(workspace) then
-		return
-	end
-
-	pendingRegister[inst] = true
-	task.spawn(function()
-		-- Under Workspace.StreamingEnabled = true, the Model replicates before its child BaseParts.
-		-- Wait for Chassis & BladeDeck to stream in before building the 3D Audio API rig.
-		local chassis = (inst:FindFirstChild("Chassis") or inst:WaitForChild("Chassis", 15)) :: BasePart?
-		local bladeDeck = (inst:FindFirstChild("BladeDeck") or inst:WaitForChild("BladeDeck", 15)) :: BasePart?
-		local radioBox = (inst:FindFirstChild("RadioBox") or inst:WaitForChild("RadioBox", 3)) :: BasePart?
-		local fuelCap = (inst:FindFirstChild("FuelCap") or inst:WaitForChild("FuelCap", 3)) :: BasePart?
-
-		pendingRegister[inst] = nil
-
-		if rigs[inst] or not inst:IsDescendantOf(workspace) or not CollectionService:HasTag(inst, Config.MOWER_TAG) then
-			return
-		end
-		if not chassis or not bladeDeck then
-			return
-		end
-
-		local created: { Instance } = {}
-
-		-- 3D Emitter on Chassis (Engine, Starter, Switch Click)
-		local chassisEmitter = ensureEmitter(chassis, "ChassisEmitter", created)
-		local enginePlayer = makePlayer("EnginePlayer", Config.AUDIO_IDS.ENGINE_LOOP, true, 0, chassis, created)
-		local starterPlayer = makePlayer("StarterPlayer", Config.AUDIO_IDS.STARTER_CRANK, false, 0.55, chassis, created)
-		local switchPlayer = makePlayer("SwitchPlayer", Config.AUDIO_IDS.SWITCH_CLICK, false, 0.55, chassis, created)
-		table.insert(created, wire(enginePlayer, chassisEmitter))
-		table.insert(created, wire(starterPlayer, chassisEmitter))
-		table.insert(created, wire(switchPlayer, chassisEmitter))
-
-		-- 3D Emitter on BladeDeck (Grass ASMR + Sidewalk Sparks)
-		local deckEmitter = ensureEmitter(bladeDeck, "DeckEmitter", created)
-		local grassCutPlayer = makePlayer("GrassCutPlayer", Config.AUDIO_IDS.GRASS_CUT, true, 0.5, bladeDeck, created)
-		local sparkPlayer = makePlayer("SparkPlayer", Config.AUDIO_IDS.SIDEWALK_SPARK, true, 0.65, bladeDeck, created)
-		table.insert(created, wire(grassCutPlayer, deckEmitter))
-		table.insert(created, wire(sparkPlayer, deckEmitter))
-
-		-- 3D Emitter on RadioBox with transistor EQ filter
-		local radioHost = radioBox or chassis
-		local radioEmitter = ensureEmitter(radioHost, "RadioEmitter", created)
-		local radioPlayer = makePlayer("RadioPlayer", Config.AUDIO_IDS.RADIO_TRACKS[1], true, Config.RADIO_VOLUME, radioHost, created)
-		local eq = Instance.new("AudioEqualizer")
-		eq.Name = "TransistorEQ"
-		eq.LowGain = Config.RADIO_EQ_LOW
-		eq.MidGain = Config.RADIO_EQ_MID
-		eq.HighGain = Config.RADIO_EQ_HIGH
-		eq.Parent = radioHost
-		table.insert(created, eq)
-		table.insert(created, wire(radioPlayer, eq))
-		table.insert(created, wire(eq, radioEmitter))
-
-		-- 3D Emitter on FuelCap (or Chassis fallback) for Fuel Pouring
-		local fuelHost = fuelCap or chassis
-		local fuelEmitter = ensureEmitter(fuelHost, "FuelEmitter", created)
-		local fuelPourPlayer = makePlayer("FuelPourPlayer", Config.AUDIO_IDS.FUEL_POUR, true, 0.65, fuelHost, created)
-		table.insert(created, wire(fuelPourPlayer, fuelEmitter))
-
-		local rig: MowerAudioRig = {
-			model = inst,
-			chassis = chassis,
-			enginePlayer = enginePlayer,
-			starterPlayer = starterPlayer,
-			switchPlayer = switchPlayer,
-			grassCutPlayer = grassCutPlayer,
-			sparkPlayer = sparkPlayer,
-			radioPlayer = radioPlayer,
-			fuelPourPlayer = fuelPourPlayer,
-			enginePitchCurrent = Config.ENGINE_PITCH_IDLE,
-			createdInstances = created,
-			connections = {},
-		}
-		rigs[inst] = rig
-
-		table.insert(rig.connections, inst:GetAttributeChangedSignal("EngineOn"):Connect(function()
-			if rig.starterPlayer.IsPlaying then
-				rig.starterPlayer:Stop()
+	if not tagWatchConns[inst] then
+		tagWatchConns[inst] = inst.AncestryChanged:Connect(function()
+			if inst:IsDescendantOf(workspace) then
+				task.spawn(setupMowerRig, inst)
+			else
+				teardownMowerRig(inst)
 			end
-			playRigSwitchClick(rig)
-			syncEngineAudio(rig)
-		end))
-		table.insert(rig.connections, inst:GetAttributeChangedSignal("BladeEngaged"):Connect(function()
-			playRigSwitchClick(rig)
-		end))
-		table.insert(rig.connections, inst:GetAttributeChangedSignal("IsCutting"):Connect(function()
-			syncCuttingAudio(rig)
-		end))
-		table.insert(rig.connections, inst:GetAttributeChangedSignal("SparkActive"):Connect(function()
-			syncSparkAudio(rig)
-		end))
-		table.insert(rig.connections, inst:GetAttributeChangedSignal("RadioOn"):Connect(function()
-			playRigSwitchClick(rig)
-			syncRadioAudio(rig)
-		end))
-		table.insert(rig.connections, inst:GetAttributeChangedSignal("IsPouringFuel"):Connect(function()
-			syncFuelPourAudio(rig)
-		end))
-		-- If Chassis or BladeDeck streams out, clean up rig so it rebuilds cleanly on stream-in
-		table.insert(rig.connections, chassis.AncestryChanged:Connect(function(_, parent)
-			if parent == nil then
-				unregisterMower(inst)
+		end)
+	end
+end
+
+local function unwatchTaggedMower(inst: Instance)
+	local conn = tagWatchConns[inst]
+	if conn then
+		conn:Disconnect()
+		tagWatchConns[inst] = nil
+	end
+	if inst:IsA("Model") then
+		teardownMowerRig(inst)
+	end
+end
+
+local function resolveTargetRig(targetMower: Model?): MowerAudioRig?
+	if targetMower then
+		return rigsByModel[targetMower]
+	end
+	local lp = Players.LocalPlayer
+	local char = if lp then lp.Character else nil
+	local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+	local seat = if hum then hum.SeatPart else nil
+	if seat then
+		local curr: Instance? = seat.Parent
+		while curr and curr ~= workspace do
+			if curr:IsA("Model") and rigsByModel[curr] then
+				return rigsByModel[curr]
 			end
-		end))
-		table.insert(rig.connections, inst.Destroying:Connect(function()
-			unregisterMower(inst)
-		end))
-
-		syncEngineAudio(rig)
-		syncCuttingAudio(rig)
-		syncSparkAudio(rig)
-		syncRadioAudio(rig)
-		syncFuelPourAudio(rig)
-
-		print(string.format(
-			"[AudioController][DEBUG] Rig ready: %s | totalRigs=%d | ListenerWire=%s | EngineReady=%s",
-			inst.Name,
-			countRigs(),
-			tostring(isListenerWireValid()),
-			tostring(enginePlayer.IsReady)
-		))
-	end)
+			curr = curr.Parent
+		end
+	end
+	for _, rig in pairs(rigsByModel) do
+		return rig
+	end
+	return nil
 end
 
-local function getTargetRig(mowerModel: Model?): MowerAudioRig?
-	if mowerModel and rigs[mowerModel] then
-		return rigs[mowerModel]
-	end
-	if activeMowerForUI and rigs[activeMowerForUI] then
-		return rigs[activeMowerForUI]
-	end
-	local _, first = next(rigs)
-	return first
-end
-
-function AudioController.setActiveMower(mowerModel: Model?)
-	activeMowerForUI = mowerModel
-	if mowerModel and not rigs[mowerModel] then
-		registerMower(mowerModel)
-	end
-end
-
-function AudioController.playStarterCrank(mowerModel: Model?)
-	local rig = getTargetRig(mowerModel)
+function AudioController.playStarterCrank(targetMower: Model?)
+	local rig = resolveTargetRig(targetMower)
 	if not rig then
-		warn("[AudioController][DEBUG] playStarterCrank skipped: no rig found (totalRigs=" .. tostring(countRigs()) .. ")")
 		return
 	end
 	rig.starterPlayer.TimePosition = 0
 	rig.starterPlayer:Play()
-	print(string.format(
-		"[AudioController][DEBUG] Starter crank (%s): IsReady=%s IsPlaying=%s ListenerWire=%s",
-		rig.model.Name,
-		tostring(rig.starterPlayer.IsReady),
-		tostring(rig.starterPlayer.IsPlaying),
-		tostring(isListenerWireValid())
-	))
 end
 
-function AudioController.stopStarterCrank(mowerModel: Model?)
-	if mowerModel then
-		local rig = rigs[mowerModel]
+function AudioController.stopStarterCrank(targetMower: Model?)
+	if targetMower then
+		local rig = rigsByModel[targetMower]
 		if rig and rig.starterPlayer.IsPlaying then
 			rig.starterPlayer:Stop()
 		end
 		return
 	end
-	for _, rig in pairs(rigs) do
+	for _, rig in pairs(rigsByModel) do
 		if rig.starterPlayer.IsPlaying then
 			rig.starterPlayer:Stop()
 		end
 	end
 end
 
-function AudioController.playSwitchClick(mowerModel: Model?)
-	local rig = getTargetRig(mowerModel)
+function AudioController.playSwitchClick(targetMower: Model?)
+	local rig = resolveTargetRig(targetMower)
 	if rig then
-		playRigSwitchClick(rig)
+		rig.switchPlayer.TimePosition = 0
+		rig.switchPlayer:Play()
 	end
 end
 
@@ -438,9 +404,23 @@ function AudioController.playReceiptPrint()
 	end
 end
 
+function AudioController.playCoffeeSip()
+	if coffeeSipPlayer then
+		coffeeSipPlayer.TimePosition = 0
+		coffeeSipPlayer:Play()
+	end
+end
+
+function AudioController.playSoftBump()
+	if softBumpPlayer then
+		softBumpPlayer.TimePosition = 0
+		softBumpPlayer:Play()
+	end
+end
+
 function AudioController.setStreamerMode(enabled: boolean)
 	streamerMode = enabled
-	for _, rig in pairs(rigs) do
+	for _, rig in pairs(rigsByModel) do
 		syncRadioAudio(rig)
 	end
 end
@@ -461,79 +441,59 @@ function AudioController.setStrimmerActive(active: boolean)
 end
 
 function AudioController.init(_remotesFolder: Folder)
+	streamerMode = SettingsStore.isStreamerModeEnabled()
+
 	local audioOut = ensureListenerAndOutput()
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		ensureListenerAndOutput()
+	end)
 
 	-- 2D UI / Event / Handheld Tool SFX routed straight to AudioDeviceOutput
 	gnomeBreakPlayer = makePlayer("GnomeBreakPlayer", Config.AUDIO_IDS.GNOME_BREAK, false, 0.75, audioOut)
 	receiptPrintPlayer = makePlayer("ReceiptPrintPlayer", Config.AUDIO_IDS.RECEIPT_PRINT, false, 0.65, audioOut)
 	strimmerBuzzPlayer = makePlayer("StrimmerBuzzPlayer", Config.AUDIO_IDS.STRIMMER_BUZZ, true, 0.38, audioOut)
 	strimmerBuzzPlayer.PlaybackSpeed = 1.85
+	coffeeSipPlayer = makePlayer("CoffeeSipPlayer", Config.AUDIO_IDS.COFFEE_SIP, false, 0.7, audioOut)
+	softBumpPlayer = makePlayer("SoftBumpPlayer", Config.AUDIO_IDS.SOFT_BUMP, false, 0.65, audioOut)
 	wire(gnomeBreakPlayer, audioOut)
 	wire(receiptPrintPlayer, audioOut)
 	wire(strimmerBuzzPlayer, audioOut)
+	wire(coffeeSipPlayer, audioOut)
+	wire(softBumpPlayer, audioOut)
 
-	local function watchTaggedMower(inst: Instance)
-		if not inst:IsA("Model") or watchConns[inst] then
-			return
-		end
-		local conns: { RBXScriptConnection } = {}
-		table.insert(conns, inst.AncestryChanged:Connect(function()
-			if inst:IsDescendantOf(workspace) then
-				registerMower(inst)
-			else
-				unregisterMower(inst)
-			end
-		end))
-		-- Re-attempt registration when streamed-in BaseParts (Chassis/BladeDeck) arrive later
-		table.insert(conns, inst.ChildAdded:Connect(function(child: Instance)
-			if not rigs[inst] and (child.Name == "Chassis" or child.Name == "BladeDeck") then
-				registerMower(inst)
-			end
-		end))
-		watchConns[inst] = conns
+	SettingsStore.onChanged(function(st)
+		AudioController.setStreamerMode(st.streamerMode)
+	end)
 
-		if inst:IsDescendantOf(workspace) then
-			registerMower(inst)
-		end
-	end
-
-	local function unwatchTaggedMower(inst: Instance)
-		local conns = watchConns[inst]
-		if conns then
-			for i = 1, #conns do
-				conns[i]:Disconnect()
-			end
-			watchConns[inst] = nil
-		end
-		unregisterMower(inst)
-	end
-
+	-- Multi-mower 3D audio rig registration (Workspace descendants only)
 	for _, inst in ipairs(CollectionService:GetTagged(Config.MOWER_TAG)) do
 		watchTaggedMower(inst)
 	end
 	CollectionService:GetInstanceAddedSignal(Config.MOWER_TAG):Connect(watchTaggedMower)
 	CollectionService:GetInstanceRemovedSignal(Config.MOWER_TAG):Connect(unwatchTaggedMower)
 
+	local defaultMower = workspace:FindFirstChild(Config.MOWER_NAME)
+	if defaultMower then
+		watchTaggedMower(defaultMower)
+	end
+
+	-- Dynamic engine pitch & volume smoothing across all active mowers
 	RunService.Heartbeat:Connect(function(dt: number)
-		for _, rig in pairs(rigs) do
+		local alpha = math.min(1, dt * 8)
+		for _, rig in pairs(rigsByModel) do
 			if rig.model:GetAttribute("EngineOn") ~= true then
 				continue
 			end
 			local speed = rig.chassis.AssemblyLinearVelocity.Magnitude
 			local norm = math.clamp(speed / 18, 0, 1)
 			local targetPitch = Config.ENGINE_PITCH_IDLE + (Config.ENGINE_PITCH_MAX - Config.ENGINE_PITCH_IDLE) * norm
-			rig.enginePitchCurrent += (targetPitch - rig.enginePitchCurrent) * math.min(1, dt * 8)
+			rig.enginePitchCurrent += (targetPitch - rig.enginePitchCurrent) * alpha
 			rig.enginePlayer.PlaybackSpeed = rig.enginePitchCurrent
 			rig.enginePlayer.Volume = 0.28 + norm * 0.24
 		end
 	end)
 
-	print(string.format(
-		"[AudioController] Initialized multi-mower 3D Audio API (S12-1) | taggedNow=%d | ListenerWire=%s | AudioOut=%s",
-		#CollectionService:GetTagged(Config.MOWER_TAG),
-		tostring(isListenerWireValid()),
-		tostring(audioOutRef ~= nil)
-	))
+	print("[AudioController] Initialized multi-mower modern Roblox Audio API")
 end
 
 return AudioController

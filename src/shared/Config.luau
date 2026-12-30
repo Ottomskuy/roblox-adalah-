@@ -6,7 +6,6 @@ local Config = {
 	LAWN_NAME = "LawnSurface",
 	SIDEWALK_NAME = "Sidewalk",
 	MOWER_NAME = "Mower",
-	MOWER_TAG = "Mower",
 
 	-- Grid defaults (overridden by LawnSurface attributes if present)
 	DEFAULT_CELL_SIZE = 2,
@@ -104,6 +103,8 @@ local Config = {
 		RECEIPT_PRINT = "rbxassetid://134810204798705",
 		FUEL_POUR = "rbxassetid://9114173363",
 		STRIMMER_BUZZ = "rbxassetid://9112787694",
+		COFFEE_SIP = "rbxassetid://9114889946",
+		SOFT_BUMP = "rbxassetid://9113769181",
 		RADIO_TRACKS = {
 			"rbxassetid://1838464182",
 			"rbxassetid://1845903507",
@@ -129,6 +130,28 @@ local Config = {
 	STRIMMER_RANGE = 9,
 	STRIMMER_CUT_INTERVAL = 0.12,
 
+	-- S13-1: Lobby & Party API
+	MAX_LOBBY_PLAYERS = 6,
+	REMOTE_LOBBY_STATE = "LobbyState",
+	REMOTE_LOBBY_ACTION = "LobbyAction",
+
+	-- S13-2: Co-op Soft Collision
+	MOWER_TAG = "Mower",
+	SOFT_BUMP_MIN_REL_SPEED = 7,
+	SOFT_BUMP_MAX_SPEED = 26,
+	SOFT_BUMP_COOLDOWN = 0.85,
+	SOFT_BUMP_SPILL_SPEED = 18,
+	REMOTE_SOFT_BUMP = "SoftBump",
+
+	-- S13-3: Kopi Saset (Caffeine Buff)
+	COFFEE_PICKUP_MODEL = "KopiSasetPickup",
+	COFFEE_MAX_STACKS = 3,
+	COFFEE_DURATION = 18,
+	COFFEE_SPEED_BONUS_PER_STACK = 4,
+	COFFEE_SHAKE_PER_STACK = 0.018,
+	COFFEE_COOLDOWN = 2.0,
+	REMOTE_COFFEE_FX = "CoffeeFx",
+
 	-- Studio Assets & Pickup names
 	STUDIO_ASSETS_FOLDER = "StudioAssets",
 	FUEL_CAN_MODEL = "FuelCan",
@@ -148,6 +171,10 @@ local Config = {
 		ROUND_ACTION = "RoundAction",
 		STRIMMER_CUT = "StrimmerCut",
 		FUEL_ACTION = "FuelAction",
+		LOBBY_STATE = "LobbyState",
+		LOBBY_ACTION = "LobbyAction",
+		SOFT_BUMP = "SoftBump",
+		COFFEE_FX = "CoffeeFx",
 	},
 }
 

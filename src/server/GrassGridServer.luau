@@ -28,6 +28,7 @@ local snapshotRemote: RemoteFunction
 local lawnPart: BasePart
 local targetReached = false
 local targetReachedCallbacks: { () -> () } = {}
+local cellsCutCallbacks: { (Player?, number) -> () } = {}
 
 local function cellIndex(col: number, row: number): number
 	return row * gridInfo.cols + col
@@ -63,6 +64,10 @@ function GrassGridServer.onTargetReached(cb: () -> ())
 	table.insert(targetReachedCallbacks, cb)
 end
 
+function GrassGridServer.onCellsCut(cb: (Player?, number) -> ())
+	table.insert(cellsCutCallbacks, cb)
+end
+
 function GrassGridServer.getSnapshot()
 	return {
 		info = gridInfo,
@@ -73,6 +78,9 @@ function GrassGridServer.getSnapshot()
 end
 
 function GrassGridServer.resetGrid()
+	if not gridInfo or not gridBuf then
+		return
+	end
 	for idx = 0, gridInfo.totalCells - 1 do
 		local curState, _ = GrassGridCodec.readCell(gridBuf, idx)
 		if curState ~= Config.STATE_BLOCKED then
@@ -106,7 +114,7 @@ function GrassGridServer.isDeckOverLawn(deckCFrame: CFrame, cutWidth: number, cu
 	return false
 end
 
-function GrassGridServer.cutArea(deckCFrame: CFrame, cutWidth: number, cutLength: number): number
+function GrassGridServer.cutArea(deckCFrame: CFrame, cutWidth: number, cutLength: number, actor: Player?): number
 	-- Determine stripe direction from mower heading
 	local localFwd = gridInfo.origin:VectorToObjectSpace(deckCFrame.LookVector)
 	local stripe = if math.abs(localFwd.Z) >= math.abs(localFwd.X)
@@ -173,6 +181,12 @@ function GrassGridServer.cutArea(deckCFrame: CFrame, cutWidth: number, cutLength
 		end
 	end
 
+	if newlyCut > 0 then
+		for i = 1, #cellsCutCallbacks do
+			task.spawn(cellsCutCallbacks[i], actor, newlyCut)
+		end
+	end
+
 	if not targetReached and GrassGridServer.getCoverage() >= gridInfo.targetCoverage then
 		targetReached = true
 		lawnPart:SetAttribute("TargetReached", true)
@@ -191,7 +205,7 @@ function GrassGridServer.getStripeForDirection(worldDir: Vector3): number
 		else Config.STRIPE_B
 end
 
-function GrassGridServer.cutCircle(worldPos: Vector3, radius: number, stripeDir: number): number
+function GrassGridServer.cutCircle(worldPos: Vector3, radius: number, stripeDir: number, actor: Player?): number
 	local localCenter = gridInfo.origin:PointToObjectSpace(worldPos)
 	local halfX = gridInfo.size.X * 0.5
 	local halfZ = gridInfo.size.Z * 0.5
@@ -233,6 +247,12 @@ function GrassGridServer.cutCircle(worldPos: Vector3, radius: number, stripeDir:
 					})
 				end
 			end
+		end
+	end
+
+	if newlyCut > 0 then
+		for i = 1, #cellsCutCallbacks do
+			task.spawn(cellsCutCallbacks[i], actor, newlyCut)
 		end
 	end
 

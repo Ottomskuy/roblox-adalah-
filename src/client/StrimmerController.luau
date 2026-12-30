@@ -2,13 +2,13 @@
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local AudioController = require(script.Parent:WaitForChild("AudioController"))
 local HUD = require(script.Parent:WaitForChild("HUD"))
-local InputManager = require(script.Parent:WaitForChild("InputManager"))
 
 local StrimmerController = {}
 
@@ -42,9 +42,6 @@ local function setBuzzBound(bind: boolean)
 	if bind then
 		RunService:BindToRenderStep(BUZZ_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt: number)
 			if not isTriggerHeld or not activeTool or not camera or not Config.ENABLE_ENGINE_VIBRATION then
-				return
-			end
-			if player:GetAttribute("Setting_ScreenShake") == false then
 				return
 			end
 			buzzTime += dt
@@ -94,7 +91,6 @@ end
 local function bindCharacter(char: Model)
 	clearCharConnections()
 	activeTool = nil
-	InputManager.setStrimmerEquipped(false)
 	HUD.setStrimmerEquipped(false)
 	stopTrimming()
 
@@ -114,7 +110,6 @@ local function bindCharacter(char: Model)
 	local function checkTool(child: Instance)
 		if child:IsA("Tool") and child.Name == Config.STRIMMER_TOOL then
 			activeTool = child
-			InputManager.setStrimmerEquipped(true)
 			HUD.setStrimmerEquipped(true)
 		end
 	end
@@ -127,7 +122,6 @@ local function bindCharacter(char: Model)
 	table.insert(charConnections, char.ChildRemoved:Connect(function(child: Instance)
 		if child == activeTool then
 			activeTool = nil
-			InputManager.setStrimmerEquipped(false)
 			HUD.setStrimmerEquipped(false)
 			stopTrimming()
 		end
@@ -149,19 +143,22 @@ function StrimmerController.init(remotesFolder: Folder)
 	end
 	player.CharacterAdded:Connect(bindCharacter)
 
-	-- Strimmer hold trigger routed through InputManager (PC MouseLeft, Gamepad R2, Mobile POTONG)
-	InputManager.onPressed("UseStrimmer", function()
-		if not activeTool or player:GetAttribute("SettingsOpen") == true then
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if gameProcessed or not activeTool then
 			return
 		end
-		isTriggerHeld = true
-		lastSendTime = 0
-		setBuzzBound(true)
-		AudioController.setStrimmerActive(true)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			isTriggerHeld = true
+			lastSendTime = 0
+			setBuzzBound(true)
+			AudioController.setStrimmerActive(true)
+		end
 	end)
 
-	InputManager.onReleased("UseStrimmer", function()
-		stopTrimming()
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			stopTrimming()
+		end
 	end)
 
 	RunService.Heartbeat:Connect(function()

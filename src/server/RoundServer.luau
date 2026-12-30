@@ -1,13 +1,16 @@
 --!strict
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local AwardsCalculator = require(Shared:WaitForChild("AwardsCalculator"))
 local Config = require(Shared:WaitForChild("Config"))
 local GrassGridServer = require(script.Parent:WaitForChild("GrassGridServer"))
 local MowerServer = require(script.Parent:WaitForChild("MowerServer"))
 local FuelServer = require(script.Parent:WaitForChild("FuelServer"))
 local StrimmerServer = require(script.Parent:WaitForChild("StrimmerServer"))
+local CoffeeServer = require(script.Parent:WaitForChild("CoffeeServer"))
 
 local RoundServer = {}
 
@@ -21,7 +24,44 @@ export type ReceiptPayload = {
 	fine: number,
 	totalPay: number,
 	clientComment: string,
+	awards: { AwardsCalculator.AwardEntry },
 }
+
+local playerStats: { [number]: AwardsCalculator.PlayerRoundStats } = {}
+
+local function ensureStat(player: Player): AwardsCalculator.PlayerRoundStats
+	local s = playerStats[player.UserId]
+	if not s then
+		s = {
+			name = player.DisplayName ~= "" and player.DisplayName or player.Name,
+			cellsCut = 0,
+			gnomeHits = 0,
+			coffeesDrunk = 0,
+			bumps = 0,
+		}
+		playerStats[player.UserId] = s
+	end
+	return s
+end
+
+function RoundServer.recordCellsCut(player: Player?, count: number)
+	if not player or count <= 0 then
+		return
+	end
+	ensureStat(player).cellsCut += count
+end
+
+function RoundServer.recordCoffee(player: Player)
+	ensureStat(player).coffeesDrunk += 1
+end
+
+function RoundServer.recordBump(player: Player)
+	ensureStat(player).bumps += 1
+end
+
+function RoundServer.getPlayerStatsSnapshot(): { [number]: AwardsCalculator.PlayerRoundStats }
+	return playerStats
+end
 
 local roundStateRemote: RemoteEvent
 local roundActionRemote: RemoteEvent
@@ -90,6 +130,7 @@ local function buildReceipt(): ReceiptPayload
 		fine = fine,
 		totalPay = totalPay,
 		clientComment = pickComment(coverage, gnomeBroken, elapsed),
+		awards = AwardsCalculator.compute(playerStats),
 	}
 end
 
@@ -104,6 +145,11 @@ local function resetRound()
 	MowerServer.resetAllMowers()
 	FuelServer.reset()
 	StrimmerServer.reset()
+	CoffeeServer.reset()
+	table.clear(playerStats)
+	for _, p in ipairs(Players:GetPlayers()) do
+		ensureStat(p)
+	end
 
 	if gnomeInst and initialGnomeCF then
 		pivotToCF(gnomeInst, initialGnomeCF)
@@ -146,6 +192,17 @@ function RoundServer.init(remotesFolder: Folder)
 	gnomeBroken = false
 	roundEnded = false
 
+	for _, p in ipairs(Players:GetPlayers()) do
+		ensureStat(p)
+	end
+	Players.PlayerAdded:Connect(function(p: Player)
+		ensureStat(p)
+	end)
+
+	GrassGridServer.onCellsCut(function(actor: Player?, count: number)
+		RoundServer.recordCellsCut(actor, count)
+	end)
+
 	GrassGridServer.onTargetReached(function()
 		if roundEnded then
 			return
@@ -177,6 +234,23 @@ function RoundServer.init(remotesFolder: Folder)
 			if tilted or displaced then
 				gnomeBroken = true
 				gnomeInst:SetAttribute("Broken", true)
+				-- Attribute fault to nearest player
+				local nearestPlr: Player? = nil
+				local bestDist = math.huge
+				for _, p in ipairs(Players:GetPlayers()) do
+					local ch = p.Character
+					local root = if ch then ch:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
+					if root then
+						local d = (root.Position - cf.Position).Magnitude
+						if d < bestDist then
+							bestDist = d
+							nearestPlr = p
+						end
+					end
+				end
+				if nearestPlr then
+					ensureStat(nearestPlr).gnomeHits += 1
+				end
 				roundStateRemote:FireAllClients("GnomeBroken", { fine = Config.GNOME_FINE_AMOUNT })
 				if alertRemote then
 					alertRemote:FireAllClients(string.format("Aduh! Kurcaci taman jatuh! Denda -$%d", Config.GNOME_FINE_AMOUNT))
